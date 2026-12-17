@@ -95,14 +95,20 @@ for(const button of document.querySelectorAll('.react'))button.onclick=()=>{
  clearTimeout(button.timer);button.taps=(button.taps||0)+1;
  button.timer=setTimeout(()=>{toast(`Sent ${emoji}${button.taps>1?` ×${button.taps}`:''} to the device`);button.taps=0;},600);
 };
+const MIC_TONE=['mic-bass','mic-mid','mic-treble'];
 // Controls sheet: mix, key, speed, TV display and lyric fixes.
 function showControls(before){
  for(const id of ['skip','earlier','later','lyric-version','scrub','key-down','key-up'])$(id).disabled=!state.current;
  $('scrub').max=state.current?.duration||1;
- for(const [id,value] of [['vocal',state.vocal],['music',state.music],['speed',state.speed],['lyric-scale',state.lyric_scale]]){
+ for(const [id,value] of [['vocal',state.vocal],['music',state.music],['speed',state.speed],['lyric-scale',state.lyric_scale],['mic-level',state.mic_level],['mic-effect',state.mic_effect]]){
   if(document.activeElement!==$(id)&&!gliding)$(id).value=value;$(`${id}-value`).textContent=`${Math.round(value*100)}%`;
  }
- for(const b of document.querySelectorAll('.presets button'))b.setAttribute('aria-pressed',Math.abs(b.dataset.vocal-state.vocal)<.005&&Math.abs(b.dataset.music-state.music)<.005);
+ for(const b of document.querySelectorAll('.presets [data-vocal]'))b.setAttribute('aria-pressed',Math.abs(b.dataset.vocal-state.vocal)<.005&&Math.abs(b.dataset.music-state.music)<.005);
+ for(const b of document.querySelectorAll('.presets [data-mic]'))b.setAttribute('aria-pressed',b.dataset.mic===state.mic);
+ $('mic-more').hidden=state.mic==='off';$('mic-error').hidden=!state.mic_error;$('mic-error').textContent=state.mic_error||'';
+ for(const id of MIC_TONE){const value=state[id.replace('-','_')];if(document.activeElement!==$(id))$(id).value=value;$(`${id}-value`).textContent=`${value>0?'+':''}${value} dB`;}
+ if(state.mic_engine==='native'&&state.mic!=='off'&&(before?.mic==='off'||!$('mic-input').options.length))loadMicrophones();
+ if(document.activeElement!==$('mic-input'))$('mic-input').value=state.mic_input;
  $('key-down').disabled||=state.key<=-6;$('key-up').disabled||=state.key>=6;
  if(state.key!==before?.key)rollKey(state.key,before?state.key-before.key:0);
  $('offset-value').textContent=`${state.offset>=0?'+':''}${state.offset.toFixed(1)}s`;
@@ -127,10 +133,20 @@ function rollKey(key,direction){
 $('key-down').onclick=()=>{haptic(8);send({action:'key',value:state.key-1});};
 $('key-up').onclick=()=>{haptic(8);send({action:'key',value:state.key+1});};
 $('key-reset').onclick=$('key-reset-link').onclick=()=>{send({action:'speed',value:1});send({action:'key',value:0});};
-for(const [id,action] of [['vocal','vocal'],['music','music'],['speed','speed'],['lyric-scale','lyric_scale']]){const sendValue=throttle(value=>send({action,value}));$(id).oninput=()=>sendValue(Number($(id).value));}
+for(const [id,action] of [['vocal','vocal'],['music','music'],['speed','speed'],['lyric-scale','lyric_scale'],['mic-level','mic_level'],['mic-effect','mic_effect'],['mic-bass','mic_bass'],['mic-mid','mic_mid'],['mic-treble','mic_treble']]){const sendValue=throttle(value=>send({action,value}));$(id).oninput=()=>sendValue(Number($(id).value));}
+for(const b of document.querySelectorAll('.presets [data-mic]'))b.onclick=()=>{haptic(6);send({action:'mic',value:b.dataset.mic});};
+$('mic-flat').onclick=()=>{haptic(6);for(const id of MIC_TONE)send({action:id.replace('-','_'),value:0});};
+$('mic-input').onchange=()=>{send({action:'mic_input',value:$('mic-input').value});$('mic-input').blur();};
+function loadMicrophones(){
+ api('/api/microphones').then(list=>{
+  const option=(id,name)=>{const o=el('option',name);o.value=id;return o;};
+  if(state.mic_input&&!list.some(m=>m.id===state.mic_input))list.push({id:state.mic_input,name:'Unplugged microphone'});
+  $('mic-input').replaceChildren(option('','System default'),...list.map(m=>option(m.id,m.name)));$('mic-input').value=state.mic_input;$('mic-input-row').hidden=false;
+ }).catch(()=>{});
+}
 // Presets set both sliders, gliding there so the change is visible; A cappella is the singer alone.
 let gliding=false;
-for(const b of document.querySelectorAll('.presets button'))b.onclick=()=>{
+for(const b of document.querySelectorAll('.presets [data-vocal]'))b.onclick=()=>{
  const to=[Number(b.dataset.vocal),Number(b.dataset.music)],from=[Number($('vocal').value),Number($('music').value)],start=performance.now();
  haptic(6);send({action:'vocal',value:to[0]});send({action:'music',value:to[1]});
  if(REDUCED.matches)return;

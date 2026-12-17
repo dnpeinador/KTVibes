@@ -4,6 +4,9 @@ Notable changes to KTVibes. To get the latest version, see [Updating](README.md#
 
 ## [Unreleased]
 
+### Added
+- Microphone effects: plug a microphone into the TV computer and pick Natural, Room, Hall, Echo or Stage in the remote's Sound settings, with levels and a bass, mid and treble equaliser. On Linux with PipeWire the voice skips the browser, for a few milliseconds of delay. "Effect only" leaves out the dry voice, so you never hear yourself late.
+
 ## [0.9.2] - 2026-12-09
 
 ### Changed

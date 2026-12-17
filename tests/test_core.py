@@ -148,6 +148,38 @@ class QueueTests(unittest.IsolatedAsyncioTestCase):
         await state.control({'action': 'key', 'value': -9})
         self.assertEqual(state.key, -6)
 
+    async def test_microphone_controls(self):
+        state = State()
+        self.assertEqual(state.snapshot()['mic'], 'off')
+        for action, value, expected in (('mic', 'hall', 'hall'), ('mic_monitor', 'direct', 'direct'),
+                                        ('mic_level', 9, 1.5), ('mic_level', -1, 0), ('mic_effect', 2, 1),
+                                        ('mic_bass', 40, 12), ('mic_treble', -40, -12), ('mic_input', 'alsa_input.usb-X_1-00.mono', 'alsa_input.usb-X_1-00.mono')):
+            await state.control({'action': action, 'value': value})
+            self.assertEqual(state.snapshot()[action], expected)
+        for action, value in (('mic', 'robot'), ('mic_monitor', 'both'), ('mic_level', 'nan'), ('mic_input', 'x" } evil = {'), ('mic_input', 5)):
+            with self.assertRaises(ValueError):
+                await state.control({'action': action, 'value': value})
+
+    async def test_microphone_settings_survive_a_restart_but_it_starts_off(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state, again = State(), State()
+            state.restore(Path(folder, 'queue.json'))
+            await state.control({'action': 'mic', 'value': 'hall'})
+            await state.control({'action': 'mic_bass', 'value': 7})
+            again.restore(Path(folder, 'queue.json'))
+            self.assertEqual((again.mic, again.mic_bass), ('off', 7))
+
+    def test_microphone_graph(self):
+        import json
+        from ktvibes import voice
+        state = State()
+        state.mic_input = 'some.mic'
+        args = json.loads(voice.config(state, Path('/tmp/room.wav')))['context.modules'][-1]['args']
+        nodes = {n['name']: n for n in args['filter.graph']['nodes']}
+        self.assertEqual((nodes['ml']['control']['Gain 1'], nodes['ml']['control']['Gain 2']), (0, .5))  # effect only
+        self.assertEqual(nodes['bass']['control']['Gain'], 3)
+        self.assertEqual(args['capture.props']['target.object'], 'some.mic')
+
     async def test_display_settings_take_known_values_or_cycle(self):
         state = State()
         await state.control({'action': 'video_mode', 'value': 'blur'})

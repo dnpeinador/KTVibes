@@ -9,10 +9,14 @@ import uuid
 from . import songbook
 from .lyrics import GUIDE_SLOTS, cantonese
 
-DISPLAY = {"video_mode": ("show", "blur", "hide"), "lyric_mode": ("two", "scroll", "off"), "theme": ("default", "classic")}
+DISPLAY = {"video_mode": ("show", "blur", "hide"), "lyric_mode": ("two", "scroll", "off"), "theme": ("default", "classic"),
+           "mic": ("off", "natural", "room", "hall", "echo", "stage"), "mic_monitor": ("app", "direct")}
 def following(options, current):
     """The option after `current`, wrapping round: what a "cycle" control switches to."""
     return options[(options.index(current) + 1) % len(options)]
+
+MIC_RANGES = {"mic_level": (0, 1.5), "mic_effect": (0, 1), "mic_bass": (-12, 12), "mic_mid": (-12, 12), "mic_treble": (-12, 12)}
+MIC_SAVED = (*MIC_RANGES, "mic_monitor", "mic_input")  # kept across restarts; the microphone itself starts off
 
 GUIDES = ("off", *GUIDE_SLOTS)
 REACTIONS = ("👏", "🔥", "🎉", "❤️")  # cheers a remote can float up on the TV
@@ -50,6 +54,15 @@ class State:
         self.room_ends = None  # unix time a Classic room's singing time runs out
         self.speed = 1.0  # playback tempo, 0.5-1.5; pitch is kept
         self.key = 0  # pitch shift in semitones, -6..+6
+        self.mic = "off"  # microphone effect preset; the microphone is closed when "off"
+        self.mic_level = 0.8  # voice volume at the speakers, 0-1.5
+        self.mic_effect = 0.5  # how much reverb and echo, 0-1
+        self.mic_monitor = "direct"  # app | direct: direct plays only the effects, as a late copy of your own voice is hard to sing over
+        self.mic_bass, self.mic_mid, self.mic_treble = 3.0, 0.0, -2.0  # voice equaliser, dB
+        self.mic_input = ""  # PipeWire source name; empty for the system default
+        self.mic_engine = "browser"  # browser (static/mic.js on the TV) | native (voice.py)
+        self.mic_error = ""
+        self.voice_wake = asyncio.Event()  # something voice.py may care about changed
         self.seek_id = 0
         self.position = 0.0
         self.transition_until = 0.0
@@ -78,7 +91,9 @@ class State:
         """Lyrics are large and only the TV draws them, so broadcasts leave them out (see broadcast)."""
         brief = lambda item: item if lyrics or item is None else {k: v for k, v in item.items() if k != "lyrics"}
         return {"current": brief(self.current), "upcoming": [brief(i) for i in self.upcoming], "playing": self.playing,
-                "offset": self.offset, "vocal": self.vocal, "music": self.music, "guide": self.guide, "guides": self.guides(), "lyric_scale": self.lyric_scale, "video_mode": self.video_mode, "lyric_mode": self.lyric_mode, "theme": self.theme, "room_ends": self.room_ends, "time_up": self.time_up(), "speed": self.speed, "key": self.key, "seek_id": self.seek_id, "position": self.position,
+                "offset": self.offset, "vocal": self.vocal, "music": self.music, "guide": self.guide, "guides": self.guides(), "lyric_scale": self.lyric_scale, "video_mode": self.video_mode, "lyric_mode": self.lyric_mode, "theme": self.theme, "room_ends": self.room_ends, "time_up": self.time_up(), "speed": self.speed, "key": self.key,
+                "mic": self.mic, "mic_level": self.mic_level, "mic_effect": self.mic_effect, "mic_monitor": self.mic_monitor,
+                "mic_bass": self.mic_bass, "mic_mid": self.mic_mid, "mic_treble": self.mic_treble, "mic_input": self.mic_input, "mic_engine": self.mic_engine, "mic_error": self.mic_error, "seek_id": self.seek_id, "position": self.position,
                 "transition_until": self.transition_until, "server_time": time.time(),
                 "player_connected": self.player is not None, "player_audio": self.player is not None and self.audio,
                 "revision": self.revision, "build": self.build}
@@ -94,6 +109,9 @@ class State:
         self.played = saved["played"] if isinstance(saved.get("played"), dict) else seed()
         self.theme = saved.get("theme") if saved.get("theme") in DISPLAY["theme"] else "default"
         self.room_ends = float(saved["room_ends"]) if self.theme == "classic" and isinstance(saved.get("room_ends"), (int, float)) else None
+        for name, value in (saved.get("mic") or {}).items():
+            if name in MIC_SAVED and isinstance(value, type(getattr(self, name))):
+                setattr(self, name, value)
         entries = saved.get("upcoming", [])
         if saved.get("current"):
             entries = [saved["current"], *entries]
@@ -110,12 +128,14 @@ class State:
         brief = lambda i: {"id": i["id"], "artist": i["artist"], "title": i["title"]}
         data = {"current": self.current and {**brief(self.current), "position": self.position},
                 "upcoming": [brief(i) for i in self.upcoming if i["status"] != "error"], "played": self.played,
-                "theme": self.theme, "room_ends": self.room_ends}
+                "theme": self.theme, "room_ends": self.room_ends,
+                "mic": {name: getattr(self, name) for name in MIC_SAVED}}
         temporary = self.path.with_suffix(".tmp")
         temporary.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         temporary.replace(self.path)
 
     async def broadcast(self, persist=True):
+        self.voice_wake.set()
         async with self.broadcast_lock:
             self.revision += 1
             if persist:
@@ -306,6 +326,8 @@ class State:
             if action == "lyric_mode" and self.theme == "classic":
                 value = "two"  # Classic always shows two lines (a TV restoring its own setting must not fail)
             setattr(self, action, value)
+            if action == "mic":
+                self.mic_error = ""
             if action == "theme":
                 if value == "classic":
                     self.lyric_mode = "two"
@@ -335,6 +357,14 @@ class State:
             self.music = max(0, min(1, number(message["value"])))
         elif action == "vocal":
             self.vocal = max(0, min(1, number(message["value"])))
+        elif action in MIC_RANGES:
+            low, high = MIC_RANGES[action]
+            setattr(self, action, float(max(low, min(high, number(message["value"])))))
+        elif action == "mic_input":
+            # It ends up in PipeWire's configuration, so accept only what a device name can contain.
+            if not isinstance(message.get("value"), str) or not re.fullmatch(r"[\w.:+-]{0,250}", message["value"]):
+                raise ValueError("Unknown microphone")
+            self.mic_input, self.mic_error = message["value"], ""
         elif action == "remove":
             index = next((n for n, i in enumerate(self.upcoming) if i["key"] == message.get("key")), None)
             if index is not None:
