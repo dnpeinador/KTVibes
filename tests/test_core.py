@@ -139,6 +139,9 @@ class QueueTests(unittest.IsolatedAsyncioTestCase):
         state.promote()
         await state.control({'action': 'seek', 'position': 500})
         self.assertEqual((state.position, state.seek_id), (100, 1))
+        state.playing = False
+        await state.control({'action': 'restart'})
+        self.assertEqual((state.position, state.seek_id, state.playing), (0, 2, True))
         await state.control({'action': 'lyric_scale', 'value': 9})
         self.assertEqual(state.lyric_scale, 2.5)
         await state.control({'action': 'music', 'value': -1})

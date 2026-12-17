@@ -69,6 +69,7 @@ $('scrub').oninput=()=>{scrubbing=true;$('position').textContent=clock(Number($(
 $('scrub').onchange=()=>{scrubbing=false;send({action:'seek',position:Number($('scrub').value)});};
 const playPause=()=>{haptic(8);send({action:state?.playing?'pause':'play'});};
 $('hero-play').onclick=$('dock-play').onclick=playPause;
+$('restart').onclick=()=>{haptic(12);send({action:'restart'});};
 $('skip').onclick=()=>{haptic(12);send({action:'skip'});};
 $('tv-retry').onclick=()=>location.reload();
 // The dock hides while the card is on screen; when the card leaves, the dock rises and its art drops in.
@@ -126,7 +127,7 @@ addEventListener('pageshow',loadSingers);  // back from the lab with a new range
 const MIC_TONE=['mic-bass','mic-mid','mic-treble'];
 // Controls sheet: mix, key, speed, TV display and lyric fixes.
 function showControls(before){
- for(const id of ['skip','earlier','later','lyric-version','scrub','key-down','key-up'])$(id).disabled=!state.current;
+ for(const id of ['skip','restart','earlier','later','lyric-version','scrub','key-down','key-up'])$(id).disabled=!state.current;
  $('scrub').max=state.current?.duration||1;
  for(const [id,value] of [['vocal',state.vocal],['music',state.music],['speed',state.speed],['lyric-scale',state.lyric_scale],['mic-level',state.mic_level],['mic-effect',state.mic_effect]]){
   if(document.activeElement!==$(id)&&!gliding)$(id).value=value;$(`${id}-value`).textContent=`${Math.round(value*100)}%`;

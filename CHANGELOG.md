@@ -5,6 +5,7 @@ Notable changes to KTVibes. To get the latest version, see [Updating](README.md#
 ## [Unreleased]
 
 ### Added
+- A button on the remote and the TV starts the song over.
 - Microphone effects: plug a microphone into the TV computer and pick Natural, Room, Hall, Echo or Stage in the remote's Sound settings, with levels and a bass, mid and treble equaliser. On Linux with PipeWire the voice skips the browser, for a few milliseconds of delay. "Effect only" leaves out the dry voice, so you never hear yourself late.
 - Voice lab (`/lab`): each singer enters a name and sings their lowest and highest notes; pick who is singing in the remote and it suggests a key for each song. The lab can also record a phrase, suggest bass, mid and treble for that voice, and play it with and without them. Each singer keeps a history of measurements and the recordings they choose to save. Needs Linux with PipeWire or PulseAudio.
 

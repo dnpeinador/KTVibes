@@ -504,3 +504,4 @@ body[data-theme=classic] .lyric-options .lyric-none{margin:4px 0 0;padding:16px 
 body[data-theme=classic] .lyric-none b{display:block;color:#fff;font:400 17px 'Black Han Sans',sans-serif;letter-spacing:.03em}
 body[data-theme=classic] .lyric-options .error{margin:4px 0 0;padding:12px 14px;border-radius:12px;background:#1a0610;box-shadow:inset 3px 0 0 #e2424c;color:#ffc9c9;font:500 12.5px/1.45 'IBM Plex Sans KR',sans-serif}
 body[data-theme=classic][data-tab=book]:has(.song-menu) .book-index{display:none}
+body[data-theme=classic] #restart svg{width:18px;height:18px}

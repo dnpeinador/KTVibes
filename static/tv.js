@@ -317,6 +317,7 @@ $('vocal').oninput=()=>sendVocal(Number($('vocal').value));
 const sendMusic=throttle(value=>send({action:'music',value}));
 $('tv-music').oninput=()=>sendMusic(Number($('tv-music').value));
 $('tv-play').onclick=()=>send({action:state?.playing?'pause':'play'});
+$('tv-restart').onclick=()=>send({action:'restart'});
 $('tv-skip').onclick=()=>send({action:'skip'});
 $('tv-guide').onclick=()=>send({action:'guide',value:'cycle'});
 music.onwaiting=()=>{buffering=true;voice.pause();video.pause();};

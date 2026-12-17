@@ -314,6 +314,11 @@ class State:
                 raise ValueError("Nothing is playing")
             self.position = max(0, min(number(message["position"]), self.current["duration"]))
             self.seek_id += 1
+        elif action == "restart":
+            if not self.current:
+                raise ValueError("Nothing is playing")
+            self.position, self.playing = 0.0, True
+            self.seek_id += 1
         elif action == "lyric_scale":
             self.lyric_scale = max(0.6, min(2.5, number(message["value"])))
         elif action in DISPLAY:
