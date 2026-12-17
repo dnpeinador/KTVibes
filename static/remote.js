@@ -127,7 +127,7 @@ addEventListener('pageshow',loadSingers);  // back from the lab with a new range
 const MIC_TONE=['mic-bass','mic-mid','mic-treble'];
 // Controls sheet: mix, key, speed, TV display and lyric fixes.
 function showControls(before){
- for(const id of ['skip','restart','earlier','later','lyric-version','scrub','key-down','key-up'])$(id).disabled=!state.current;
+ for(const id of ['skip','restart','earlier','later','lyric-version','lyric-ai','scrub','key-down','key-up'])$(id).disabled=!state.current;
  $('scrub').max=state.current?.duration||1;
  for(const [id,value] of [['vocal',state.vocal],['music',state.music],['speed',state.speed],['lyric-scale',state.lyric_scale],['mic-level',state.mic_level],['mic-effect',state.mic_effect]]){
   if(document.activeElement!==$(id)&&!gliding)$(id).value=value;$(`${id}-value`).textContent=`${Math.round(value*100)}%`;
@@ -138,6 +138,7 @@ function showControls(before){
  for(const id of MIC_TONE){const value=state[id.replace('-','_')];if(document.activeElement!==$(id))$(id).value=value;$(`${id}-value`).textContent=`${value>0?'+':''}${value} dB`;}
  if(state.mic_engine==='native'&&state.mic!=='off'&&(before?.mic==='off'||!$('mic-input').options.length))loadMicrophones();
  if(document.activeElement!==$('mic-input'))$('mic-input').value=state.mic_input;
+ $('lyric-ai').textContent=writing.has(state.current?.id)?'Listening…':'Fix with AI';$('lyric-ai').disabled||=writing.has(state.current?.id);$('lyric-ai-note').hidden=!state.current?.lyrics_ai;
  loadKeyTip();showKeyTip();
  $('key-down').disabled||=state.key<=-6;$('key-up').disabled||=state.key>=6;
  if(state.key!==before?.key)rollKey(state.key,before?state.key-before.key:0);
@@ -202,6 +203,17 @@ for(const seg of SEGMENTED)seg.onclick=e=>{const b=e.target.closest('button');if
 addEventListener('resize',()=>SEGMENTED.forEach(placePill));
 {const sized=new ResizeObserver(entries=>entries.forEach(entry=>placePill(entry.target)));SEGMENTED.forEach(seg=>sized.observe(seg));}
 $('earlier').onclick=()=>send({action:'offset',delta:-0.5});$('later').onclick=()=>send({action:'offset',delta:0.5});
+// Writing lyrics from the singing: for a song without any, or whose timing is beyond a nudge.
+let canTranscribe=false;const writing=new Set();
+api('/api/config').then(c=>{canTranscribe=c.transcribe;$('lyric-ai').hidden=!canTranscribe;}).catch(()=>{});
+async function writeLyrics(song){
+ if(writing.has(song.id))return;
+ writing.add(song.id);if(state)showControls(state);toast(`AI is listening to ${song.title}. It takes about a minute.`);
+ try{const done=await api(`/api/songs/${song.id}/transcribe`,{method:'POST'});toast(done.source?`Lyrics ready for ${song.title}, checked against ${done.source}`:`Lyrics ready for ${song.title}. Some words may be wrong.`);}
+ catch(error){toast(error.message,undefined,'err');}
+ finally{writing.delete(song.id);if(state)showControls(state);}
+}
+$('lyric-ai').onclick=()=>state?.current&&writeLyrics(state.current);
 $('lyric-version').onclick=()=>state?.current&&pickLyrics(state.current);
 function openSheet(){
  // Inline (laptop width) the sheet is always open: the settings buttons just bring it to the top.
@@ -663,7 +675,8 @@ async function pickLyrics(song){
  const form=el('form',undefined,'lyric-search'),input=el('input'),go=el('button','Search');
  input.type='search';input.value=`${song.artist} ${song.title}`;input.placeholder='Artist and song title';input.setAttribute('aria-label','Search lyrics');go.type='submit';
  form.append(input,go);form.onsubmit=e=>{e.preventDefault();if(go.disabled)return;input.blur();show(input.value.trim());};
- panel.append(head,form,list);
+ const write=el('button','Write or sync them with AI','lyric-all');write.hidden=!canTranscribe;write.disabled=writing.has(song.id);write.onclick=()=>{shut();writeLyrics(song);};
+ panel.append(head,form,write,list);
  // Rate-limited or busy: Search counts the wait down and stays off until it is over, rather than being refused again.
  function holdOff(seconds){
   clearInterval(hold);let left=Math.ceil(seconds);

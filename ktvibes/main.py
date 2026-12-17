@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 from .queue import State
-from . import lyrics, pitch, songbook, stems, tone, voice, worker, youtube
+from . import lyrics, pitch, songbook, stems, tone, transcribe, voice, worker, youtube
 
 ROOT = Path(__file__).resolve().parent.parent
 CACHE = Path(os.environ.get("KTVIBES_CACHE", ROOT / "cache"))
@@ -386,21 +386,50 @@ async def choose_lyrics(video_id: str, choice: LyricChoice):
         raise lrclib_failed(exc) from exc
     if not chosen or not lyrics.STAMP.search(chosen.get("syncedLyrics") or ""):
         raise HTTPException(404, "That lyrics version is no longer available")
-    if state.current and state.current["id"] == video_id:
-        # The song on stage switches right away: time the new lines, then resend lyrics to the TV.
-        lines = lyrics.parse_lrc(chosen["syncedLyrics"])
-        lines = await asyncio.to_thread(worker.timed_lyrics, folder, chosen["syncedLyrics"], stems.path(folder, "vocals"), lines)
-        lyrics.line_starts(lines)
-        if state.current and state.current["id"] == video_id:
-            state.current.update(lyrics=lines, lyrics_rev=state.current.get("lyrics_rev", 0) + 1)
-            state.offset = 0
-            state.lyrics_sent.clear()
-            await state.broadcast()
+    await stage_lyrics(video_id, folder, chosen["syncedLyrics"])
     (folder / "lyrics.lrc").write_text(chosen["syncedLyrics"], encoding="utf-8")
     meta["lyrics_identity"] = [meta["artist"], meta["title"]]
+    meta.pop("ai_lyrics", None)
     meta.pop("lyric_offset", None)  # a nudge for other lyrics no longer fits
     worker.save_meta(folder, meta)
     return {"saved": choice.id}
+
+async def stage_lyrics(video_id: str, folder: Path, raw: str, ai: bool = False):
+    """The song on stage switches right away: time the new lines, then resend lyrics to the TV."""
+    if not state.current or state.current["id"] != video_id:
+        return
+    lines = await asyncio.to_thread(worker.timed_lyrics, folder, raw, stems.path(folder, "vocals"), lyrics.parse_lrc(raw))
+    lyrics.line_starts(lines)
+    if state.current and state.current["id"] == video_id:
+        state.current.update(lyrics=lines, lyrics_ai=ai, lyrics_rev=state.current.get("lyrics_rev", 0) + 1)
+        state.offset = 0
+        state.lyrics_sent.clear()
+        await state.broadcast()
+
+transcribing = set()
+
+@app.post("/api/songs/{video_id}/transcribe")
+async def transcribe_lyrics(video_id: str):
+    """Listen to a downloaded song and write or repair its lyrics. Takes about a minute."""
+    folder, meta = song_meta(video_id)
+    if not transcribe.available():
+        raise HTTPException(501, "Writing lyrics from the singing needs an NVIDIA GPU and the openai-whisper package")
+    if not stems.prepared(folder):
+        raise HTTPException(409, "This song isn't fully prepared yet")
+    if video_id in transcribing:
+        raise HTTPException(409, "Already working on this song")
+    transcribing.add(video_id)
+    try:
+        saved = folder / "lyrics.lrc"
+        current = saved.read_text(encoding="utf-8") if saved.is_file() else ""
+        written = await worker.transcribe_song(folder, meta, meta, current)
+        if not written:
+            raise HTTPException(422, "No singing was found in this song")
+        worker.save_meta(folder, meta)
+        await stage_lyrics(video_id, folder, written["raw"], worker.is_ai(meta))
+    finally:
+        transcribing.discard(video_id)
+    return {"lines": len([l for l in lyrics.parse_lrc(written["raw"]) if l["text"]]), "source": written["source"]}
 
 @app.delete("/api/songs/{video_id}")
 async def delete_song(video_id: str):
@@ -459,7 +488,7 @@ def remote_url():
 
 @app.get("/api/config")
 async def config():
-    return {"remote_url": remote_url()}
+    return {"remote_url": remote_url(), "transcribe": await asyncio.to_thread(transcribe.available)}
 
 @app.get("/api/microphones")
 async def microphones():

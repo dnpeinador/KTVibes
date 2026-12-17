@@ -31,6 +31,8 @@ build-backend = "hatchling.build"
 
 [dependency-groups]
 dev = ["pytest", "pytest-asyncio"]
+# Writes lyrics for songs without any (ktvibes/transcribe.py). Only used with an NVIDIA GPU; the model is a 3 GB download.
+ai = ["openai-whisper"]
 # Which PyTorch build to install. cu128 (the default) needs an NVIDIA GPU and adds several GB of
 # CUDA libraries; machines without one use cpu: `uv sync --no-group cu128 --group cpu`, and the same
 # flags on `uv run`. The installers choose for you. macOS gets the PyPI build either way.
@@ -38,7 +40,7 @@ cu128 = ["torch==2.7.1; sys_platform != 'darwin'", "torchaudio==2.7.1; sys_platf
 cpu = ["torch==2.7.1; sys_platform != 'darwin'", "torchaudio==2.7.1; sys_platform != 'darwin'"]
 
 [tool.uv]
-default-groups = ["dev", "cu128"]
+default-groups = ["dev", "cu128", "ai"]
 conflicts = [[{ group = "cu128" }, { group = "cpu" }]]
 
 [[tool.uv.index]]

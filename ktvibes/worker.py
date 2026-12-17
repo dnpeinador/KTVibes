@@ -5,7 +5,7 @@ import logging
 import time
 from pathlib import Path
 import soundfile as sf
-from . import align, guides, songbook, stems, youtube, lyrics
+from . import align, guides, songbook, stems, transcribe, youtube, lyrics
 
 log = logging.getLogger(__name__)
 TIMING_VERSION = 10  # bump when alignment changes, so cached timing is rebuilt
@@ -98,6 +98,22 @@ def timed_lyrics(folder: Path, raw: str, samples_path: Path, lines: list[dict], 
     lines = add_guides(lines)
     save_timed(folder, key, aligned, lines)
     return lines
+
+def is_ai(meta: dict) -> bool:
+    """The saved lyrics were written down by the speech model, with no published version to check them against."""
+    return bool(meta.get("ai_lyrics")) and meta["ai_lyrics"][2] == "unchecked"
+
+async def transcribe_song(folder: Path, meta: dict, song: dict, current: str = "", progress=None) -> dict | None:
+    """Write lyrics.lrc from the vocals. `meta` records how, so a song without singing isn't tried on every play."""
+    written = await transcribe.make(stems.path(folder, "vocals"), song["artist"], song["title"], song["duration"], timed_lyrics,
+                                    meta.get("source_title") or "", current, progress)
+    identity = [song["artist"], song["title"]]
+    meta["ai_lyrics"] = [*identity, "none" if not written else "checked" if written["source"] else "unchecked"]
+    if written:
+        (folder / "lyrics.lrc").write_text(written["raw"], encoding="utf-8")
+        meta["lyrics_identity"], meta["lyrics_checked"] = identity, time.time()
+        meta.pop("lyric_offset", None)
+    return written
 
 class Removed(Exception):
     """The song left the queue while it was being prepared."""
@@ -201,6 +217,16 @@ async def run(state, cache: Path):
                 except Exception:
                     log.exception("Lyrics unavailable for %s", item["id"])
                     item["lyrics_warning"] = "Lyrics unavailable; audio is ready."
+            if not item["lyrics"] and meta.get("ai_lyrics") != [*identity, "none"] and transcribe.available():
+                item["step"], item["progress"] = "transcribing", 0.0
+                await state.broadcast()
+                try:
+                    written = await transcribe_song(folder, meta, item, progress=reporter(state, item, "transcribing"))
+                    if written:
+                        raw, item["lyrics"] = written["raw"], lyrics.parse_lrc(written["raw"])
+                except Exception:
+                    log.exception("Could not transcribe %s", item["id"])
+            item["lyrics_ai"] = bool(item["lyrics"]) and is_ai(meta)
             if item["lyrics"]:
                 item["step"], item["progress"] = "timing", 0.0
                 await state.broadcast()

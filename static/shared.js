@@ -31,7 +31,7 @@ export function throttle(fn, ms=120){let last=0,timer;return value=>{clearTimeou
 // Preparation status, as both screens describe it.
 // The step a song is on, by status and then step (the server's names for them).
 const STEPS={queued:'Waiting',downloading:'Downloading',separating:'Separating vocals',syncing:'Finding lyrics',ready:'Ready',error:'Error preparing'};
-const SUBSTEPS={video:'Downloading video',timing:'Timing lyrics'};
+const SUBSTEPS={video:'Downloading video',timing:'Timing lyrics',transcribing:'Writing lyrics with AI'};
 export function prepLabel(item){const percent=item.progress?Math.round(item.progress*100):null;return {percent,text:SUBSTEPS[item.step]||STEPS[item.status]||'Preparing'};}
 // Sliders paint their own filled track from --v (0–1); call after setting a value in code.
 export function syncRanges(){for(const range of document.querySelectorAll('input[type=range]'))range.style.setProperty('--v',(range.value-range.min)/((range.max-range.min)||1));}

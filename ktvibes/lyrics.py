@@ -464,6 +464,14 @@ def variants(name: str) -> list[str]:
     parts += re.findall(rf"[{CJK}][{CJK}\s]*", name) + re.findall(rf"[^\s{CJK}()（）][^{CJK}()（）]*", name)
     return list(dict.fromkeys(p.strip() for p in parts if p.strip()))
 
+NOISE = r"official|lyrics?|video|audio|m/?v|hd|4k|hq|subs?|subtitles?|romani[sz]ation|hangul|eng(?:lish)?|download|link|visuali[sz]er|live|clip|letra|oficial|가사|뮤직비디오"
+
+def clean_title(title: str) -> str:
+    """'Song MV [English subs + Hangul] HD' -> 'Song': what a YouTube title adds to a song's name."""
+    cleaned = re.sub(rf"[\[(（【][^\])）】]*(?<![a-z])(?:{NOISE})(?![a-z])[^\])）】]*[\])）】]", " ", title, flags=re.I)
+    cleaned = re.sub(r"(?<![\w/])(?:official\s+)?(?:music\s+video|lyrics?\s+video|m/?v|hd|hq|4k)(?![\w/])", " ", cleaned, flags=re.I)
+    return " ".join(cleaned.split()).strip(" -|") or title
+
 NATIVE = re.compile(rf"[{CJK}]")
 KANA = re.compile(r"[぀-ヿ]")
 HAN = re.compile(r"[一-鿿]")
@@ -526,7 +534,7 @@ async def candidates(artist: str, title: str, duration: float, hints: tuple[str,
 async def lookup(artist: str, title: str, duration: float, hints: tuple[str, ...] = (), exhaustive: bool = False) -> tuple[list[dict], bool]:
     """candidates(), and whether LRCLIB cut the search short (its 429), so what was found may lack the song's own version."""
     import httpx
-    artists, titles = variants(artist), variants(title)
+    artists, titles = variants(artist), list(dict.fromkeys(variants(title) + variants(clean_title(title))))
     want = wanted_script(artist, title, *hints)
     found = []
     # Without a language hint, a record with CJK lyrics still suggests romanized ones are a poor second.
