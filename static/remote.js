@@ -106,7 +106,10 @@ function loadSingers(){
   tipFor=null;if(state)loadKeyTip();
  }).catch(()=>{});
 }
-$('singer').onchange=()=>{singerName=$('singer').value;try{localStorage.setItem(SINGER,singerName);}catch{}showKeyTip();$('singer').blur();};
+$('singer').onchange=()=>{singerName=$('singer').value;try{localStorage.setItem(SINGER,singerName);}catch{}showKeyTip();$('singer').blur();
+ const tone=singers.find(s=>s.name===singerName)?.tone;  // each voice brings its own equaliser
+ if(tone){for(const t of ['bass','mid','treble'])send({action:`mic_${t}`,value:tone[t]});toast(`Using ${singerName}’s voice sound`);}
+};
 function loadKeyTip(){
  const id=state?.current?.status==='ready'?state.current.id:null;if(id===tipFor)return;
  tipFor=id;tips={};showKeyTip();

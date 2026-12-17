@@ -49,8 +49,29 @@ class APITests(unittest.TestCase):
         body = self.client.get('/api/songs/aaaaaaaaaaa/key').json()
         self.assertEqual((body['low'], body['high']), (62, 67))
         self.assertEqual({name: s['key'] for name, s in body['suggestions'].items()}, {'ana': 0, 'Zoé': -3})
+        sound = {'bass': 4, 'mid': -1, 'treble': -2}
+        self.assertEqual(self.client.put('/api/singers/tone', params={'name': 'Nadie'}, json=sound).status_code, 404)
+        self.client.put('/api/singers/tone', params={'name': 'Zoé'}, json=sound)
+        self.assertEqual((self.main.state.mic_bass, self.main.state.mic_treble), (4, -2))  # in use at once
+        self.assertEqual(put('Zoé', 46, 70).json()['singers'][1]['tone']['bass'], 4)  # measuring again keeps it
+        self.assertEqual(self.client.get('/api/lab/take.wav').status_code, 404)
+        history = lambda: self.client.get('/api/singers/history', params={'name': 'Zoé'}).json()
+        self.assertEqual([(e['kind'], e['low']) for e in history()], [('range', 46), ('range', 45)])
+        taken = {'id': 'a' * 32, 'at': 9e9, 'wav': b'RIFF', 'suggestion': sound, 'balance': {}}
+        with patch.object(self.main, 'take', taken):
+            self.client.put('/api/singers/tone', params={'name': 'Zoé'}, json=sound)
+            self.assertEqual(len(history()), 2)  # not kept unless asked
+            for _ in range(2):
+                self.client.put('/api/singers/tone', params={'name': 'Zoé', 'keep': True}, json=sound)
+        self.assertEqual([e['kind'] for e in history()], ['take', 'range', 'range'])
+        recording = lambda id: self.client.get('/api/singers/recording', params={'name': 'Zoé', 'id': id})
+        self.assertEqual(recording('a' * 32).content, b'RIFF')
+        self.assertEqual(recording('../history').status_code, 422)
+        self.client.delete('/api/singers/history', params={'name': 'Zoé', 'id': 'a' * 32})
+        self.assertEqual((recording('a' * 32).status_code, len(history())), (404, 2))
         left = self.client.delete('/api/singers', params={'name': 'Zoé'}).json()['singers']
         self.assertEqual([s['name'] for s in left], ['ana'])
+        self.assertEqual(len(list(Path(self.temp.name, 'voices').iterdir())), 1)  # their recordings go too
 
     def test_current_lyrics_empty_stage(self):
         response = self.client.get('/api/current/lyrics')

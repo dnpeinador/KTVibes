@@ -8,6 +8,8 @@ import shutil
 from pathlib import Path
 import socket
 import subprocess
+import time
+import uuid
 import math
 import qrcode
 import qrcode.image.svg
@@ -16,7 +18,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 from .queue import State
-from . import lyrics, pitch, songbook, stems, voice, worker, youtube
+from . import lyrics, pitch, songbook, stems, tone, voice, worker, youtube
 
 ROOT = Path(__file__).resolve().parent.parent
 CACHE = Path(os.environ.get("KTVIBES_CACHE", ROOT / "cache"))
@@ -78,8 +80,14 @@ async def remote():
 async def lab():
     return FileResponse(ROOT / "static/lab.html")
 
-class Singer(BaseModel):
-    """A person's measured vocal range, in MIDI notes."""
+class Tone(BaseModel):
+    """Voice equaliser, in dB."""
+    bass: float = Field(ge=-12, le=12)
+    mid: float = Field(ge=-12, le=12)
+    treble: float = Field(ge=-12, le=12)
+
+class Measurement(BaseModel):
+    """A person's vocal range, in MIDI notes."""
     name: str = Field(min_length=1, max_length=30)
     low: int = Field(ge=24, le=96)
     high: int = Field(ge=24, le=96)
@@ -89,17 +97,47 @@ class Singer(BaseModel):
     def tidy(cls, value):
         return " ".join(value.split()) if isinstance(value, str) else value
 
+class Singer(Measurement):
+    tone: Tone | None = None
+    id: str = Field(default_factory=lambda: uuid.uuid4().hex, pattern=r"^[0-9a-f]{32}$")  # names its folder in voices/
+
 def load_singers() -> list[Singer]:
     try:
-        return [Singer.model_validate(s) for s in json.loads((CACHE / "singers.json").read_text(encoding="utf-8"))]
+        saved = json.loads((CACHE / "singers.json").read_text(encoding="utf-8"))
+        singers = [Singer.model_validate(s) for s in saved]
     except (OSError, ValueError, TypeError):
         return []
+    if any("id" not in s for s in saved):
+        save_singers(singers)
+    return singers
+
+def write_json(path: Path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    temporary.replace(path)
 
 def save_singers(singers: list[Singer]):
-    path = CACHE / "singers.json"
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps([s.model_dump() for s in singers], ensure_ascii=False), encoding="utf-8")
-    temporary.replace(path)
+    write_json(CACHE / "singers.json", [s.model_dump() for s in singers])
+
+def find_singer(name: str, singers=None) -> Singer:
+    found = next((s for s in (load_singers() if singers is None else singers) if s.name.casefold() == name.casefold()), None)
+    if found is None:
+        raise HTTPException(404, "Singer not found")
+    return found
+
+def voice_folder(singer: Singer) -> Path:
+    return CACHE / "voices" / singer.id
+
+def read_history(singer: Singer) -> list[dict]:
+    """Every measurement and saved recording of a singer, oldest first."""
+    try:
+        return json.loads((voice_folder(singer) / "history.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+
+def write_history(singer: Singer, entries: list[dict]):
+    write_json(voice_folder(singer) / "history.json", entries)
 
 def describe_singers() -> dict:
     singers = []
@@ -113,17 +151,93 @@ async def get_singers():
     return describe_singers()
 
 @app.put("/api/singers")
-async def put_singer(singer: Singer):
-    """Save a measurement; the same name again replaces the old one."""
-    if singer.high - singer.low < 5:
+async def put_singer(measured: Measurement):
+    """Save a measurement; the same name again updates that singer and keeps their sound and history."""
+    if measured.high - measured.low < 5:
         raise HTTPException(422, "That range is too narrow; measure it again")
-    save_singers([s for s in load_singers() if s.name.casefold() != singer.name.casefold()] + [singer])
+    singers = load_singers()
+    singer = next((s for s in singers if s.name.casefold() == measured.name.casefold()), None)
+    if singer is None:
+        singers.append(singer := Singer(**measured.model_dump()))
+    singer.name, singer.low, singer.high = measured.name, measured.low, measured.high
+    save_singers(singers)
+    write_history(singer, [*read_history(singer), {"id": uuid.uuid4().hex, "at": time.time(), "kind": "range", "low": singer.low, "high": singer.high}])
+    return describe_singers()
+
+take = None  # the lab's last recording; reaches the disk only when its singer saves it
+take_lock = asyncio.Lock()
+
+@app.put("/api/singers/tone")
+async def put_tone(tone_choice: Tone, name: str = Query(max_length=30), keep: bool = False):
+    """Save a singer's equaliser and use it now. `keep` files the recording behind it in their history."""
+    singers = load_singers()
+    singer = find_singer(name, singers)
+    singer.tone = tone_choice
+    save_singers(singers)
+    if keep and take:
+        # The take is stored as it was sung, without the equaliser, so later analysis can start from the voice itself.
+        entry = {"id": take["id"], "at": take["at"], "kind": "take", "suggestion": take["suggestion"], "balance": take["balance"], "tone": tone_choice.model_dump()}
+        voice_folder(singer).mkdir(parents=True, exist_ok=True)
+        await asyncio.to_thread((voice_folder(singer) / f"{take['id']}.wav").write_bytes, take["wav"])
+        write_history(singer, [*(e for e in read_history(singer) if e["id"] != take["id"]), entry])
+    state.mic_bass, state.mic_mid, state.mic_treble = tone_choice.bass, tone_choice.mid, tone_choice.treble
+    await state.broadcast()
     return describe_singers()
 
 @app.delete("/api/singers")
 async def delete_singer(name: str = Query(max_length=30)):
-    save_singers([s for s in load_singers() if s.name.casefold() != name.casefold()])
+    singers = load_singers()
+    singer = find_singer(name, singers)
+    save_singers([s for s in singers if s is not singer])
+    await asyncio.to_thread(shutil.rmtree, voice_folder(singer), True)
     return describe_singers()
+
+@app.get("/api/singers/history")
+async def get_history(name: str = Query(max_length=30)):
+    return sorted(read_history(find_singer(name)), key=lambda e: -e["at"])
+
+@app.delete("/api/singers/history")
+async def delete_entry(name: str = Query(max_length=30), id: str = Query(pattern=r"^[0-9a-f]{32}$")):
+    singer = find_singer(name)
+    write_history(singer, [e for e in read_history(singer) if e["id"] != id])
+    (voice_folder(singer) / f"{id}.wav").unlink(missing_ok=True)
+    return await get_history(name)
+
+@app.get("/api/singers/recording")
+async def get_recording(name: str = Query(max_length=30), id: str = Query(pattern=r"^[0-9a-f]{32}$")):
+    path = voice_folder(find_singer(name)) / f"{id}.wav"
+    if not path.is_file():
+        raise HTTPException(404, "No recording")
+    return FileResponse(path, media_type="audio/wav")
+
+@app.post("/api/lab/take")
+async def record_take():
+    """Record one phrase and suggest an equaliser for it."""
+    global take
+    if take_lock.locked():
+        raise HTTPException(409, "Ya hay una grabación en curso.")
+    async with take_lock:
+        take = None
+        try:
+            samples = await tone.record(state.mic_input)
+            suggestion = await asyncio.to_thread(tone.suggest, samples)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        take = {"id": uuid.uuid4().hex, "at": time.time(), "wav": await asyncio.to_thread(tone.wav, samples), "suggestion": suggestion,
+                "balance": {k: round(v, 1) for k, v in tone.balance(samples).items()}}
+    return {"suggestion": suggestion, "clipped": bool((abs(samples) > .98).sum() > 5)}
+
+@app.get("/api/lab/take.wav")
+async def get_take():
+    if take is None:
+        raise HTTPException(404, "No recording")
+    return Response(take["wav"], media_type="audio/wav", headers={"Cache-Control": "no-store"})
+
+@app.post("/api/lab/forget")
+async def forget_take():
+    global take
+    take = None
+    return {}
 
 @app.get("/api/songs/{video_id}/key")
 async def song_key(video_id: str):
