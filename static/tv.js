@@ -1,9 +1,12 @@
 import {$,el,connect,api,clock,throttle,prepLabel,syncRanges,REDUCED,thumbnail,newSongs,GUIDE_BADGES,prepStatus} from './shared.js';
 import {createMic} from './mic.js';
+import {createKey} from './key.js';
 const music=$('instrumental'),voice=$('vocals'),video=$('backdrop');
 video.muted=true;
-let breather=0,guide,state,lyrics=[],firstLine=-1,stemGain=1,currentKey=null,context,musicGain,voiceGain,shifter,mic,enabled=false,activeLine=-1,starting=false,generation=0,lastReport=0,seekTo=null,serverSkew=0,buffering=false,videoStarting=false,lyricsPositioned=false,lastSeek=0,shownPair='',fitKey='';
+let breather=0,guide,state,lyrics=[],firstLine=-1,stemGain=1,currentKey=null,context,musicGain,voiceGain,keyChange,mic,enabled=false,activeLine=-1,starting=false,generation=0,lastReport=0,seekTo=null,serverSkew=0,buffering=false,videoStarting=false,lyricsPositioned=false,lastSeek=0,shownPair='',fitKey='';
 const error=text=>$('tv-error').textContent=text;
+// What the room hears now: the key change holds the sound back a little, so lyrics and picture wait for it.
+const heardAt=position=>position-(keyChange?.latency||0)*music.playbackRate,heard=()=>heardAt(music.currentTime);
 // This screen remembers its own display settings and restores them each time it (re)connects.
 const SETTINGS='ktvibes.tv-settings',SETTING_KEYS=['lyric_scale','vocal','guide','video_mode','lyric_mode'];let restoring=false;
 // On (re)connect, also tell the server whether sound is on, so remotes know if playback can start.
@@ -100,7 +103,7 @@ function render(next){
  if(nextFit!==fitKey){fitKey=nextFit;relayout();}
  if(state.current&&state.seek_id!==lastSeek){
   lastSeek=state.seek_id;
-  if(music.readyState&&seekTo===null){music.currentTime=voice.currentTime=state.position;if(state.current.video&&video.readyState)video.currentTime=state.position;}else seekTo=state.position;
+  if(music.readyState&&seekTo===null){music.currentTime=voice.currentTime=state.position;if(state.current.video&&video.readyState)video.currentTime=Math.max(0,heardAt(state.position));}else seekTo=state.position;
   lyricsPositioned=false;
  }
  if(!state.playing){music.pause();voice.pause();video.pause();}
@@ -286,8 +289,8 @@ function placeLyrics(list){
  });$('no-lyrics').hidden=!!lyrics.length;$('lyrics').hidden=!lyrics.length;
 }
 // Stems are stored scaled down to fit FLAC; the gain restores their original level.
-// Speed changes tempo only (the browser keeps pitch); the key shift is applied by the worklet.
-function applyTempo(){const speed=state?.speed??1;for(const media of [music,voice,video]){media.defaultPlaybackRate=speed;if(media.playbackRate!==speed)media.playbackRate=speed;}if(shifter)shifter.parameters.get('ratio').value=2**((state?.key??0)/12);}
+// Speed changes tempo only (the browser keeps pitch); the key shift is applied by key.js.
+function applyTempo(){const speed=state?.speed??1;for(const media of [music,voice,video]){media.defaultPlaybackRate=speed;if(media.playbackRate!==speed)media.playbackRate=speed;}keyChange?.set(state?.key??0);}
 function applyGain(){applyTempo();if(state)$('tv-mic-label').hidden=state.mic==='off'||state.mic_engine==='native';if(mic&&state)mic.apply(state.mic_engine==='native'?{...state,mic:'off'}:state);if(!musicGain)return;musicGain.gain.value=(state?.music??1)*stemGain;voiceGain.gain.value=(state?.vocal??0.1)*stemGain;}
 // The theme can be picked before sound is on; it switches the whole room (TV and phones).
 // The whole start screen is the button: one click (or Enter) anywhere unlocks sound.
@@ -296,9 +299,8 @@ $('enable').onclick=async()=>{
  try{
   if(!context){
    context=new AudioContext();musicGain=context.createGain();voiceGain=context.createGain();
-   // Both stems run through one pitch shifter for key changes; without worklets, play at the original key.
-   let out=context.destination;
-   try{await context.audioWorklet.addModule('/static/pitch.js');shifter=new AudioWorkletNode(context,'pitch-shifter',{outputChannelCount:[2]});shifter.connect(out);out=shifter;}catch(e){console.warn('Key change unavailable',e);}
+   // Both stems run through one key change; without worklets, it plays at the original key.
+   keyChange=await createKey(context);keyChange.output.connect(context.destination);const out=keyChange.input;
    context.createMediaElementSource(music).connect(musicGain).connect(out);context.createMediaElementSource(voice).connect(voiceGain).connect(out);
    mic=createMic(context,{onError:error,onDevices:showMics});applyGain();
   }
@@ -359,12 +361,13 @@ function frame(now){
   $('video-shade').hidden=video.hidden;
   if(state.current&&!waiting&&enabled&&state.playing)start();
   if(showVideo()&&!waiting&&!buffering&&!music.paused&&state.playing&&video.readyState>=3){
-   if(Math.abs(video.currentTime-music.currentTime)>0.12)video.currentTime=music.currentTime;
-   if(video.paused&&!video.ended&&!videoStarting){videoStarting=true;const token=generation;video.play().catch(()=>{if(token===generation)video.hidden=true;}).finally(()=>{if(token===generation)videoStarting=false;});}
+   const picture=Math.max(0,heard());
+   if(Math.abs(video.currentTime-picture)>0.12)video.currentTime=picture;
+   if(heard()>=0&&video.paused&&!video.ended&&!videoStarting){videoStarting=true;const token=generation;video.play().catch(()=>{if(token===generation)video.hidden=true;}).finally(()=>{if(token===generation)videoStarting=false;});}
   }else if(!video.paused)video.pause();
   if(state.current){
    if(!music.paused&&!voice.paused&&Math.abs(voice.currentTime-music.currentTime)>0.08)voice.currentTime=music.currentTime;
-   const time=music.currentTime+state.offset;const lines=lyrics;let index=-1;
+   const time=heard()+state.offset;const lines=lyrics;let index=-1;
    // Lines switch on their sung words (start), so a stamp never cuts off the previous line's last word.
    for(let i=0;i<lines.length&&startOf(i)<=time;i++)index=i;
    // The breather hides this panel: wait for layout before measuring a line.

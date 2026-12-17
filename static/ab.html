@@ -1,0 +1,53 @@
+<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Comparar cambio de tono</title>
+<link rel="stylesheet" href="/static/lab.css">
+<main><h1>Comparar cambio de tono</h1>
+<p>Elegí una canción y un tono. Las dos versiones suenan en el mismo punto y al mismo volumen. A y B se sortean: votá antes de ver cuál es cuál.</p>
+<section class="card"><p><label>Canción <select id="song"></select></label></p>
+<p><label>Tono <select id="key"><option>-6<option>-4<option>-2<option>-1<option>1<option selected>2<option>4<option>6</select></label> <label>Desde el segundo <input id="from" type="number" min="0" value="60" style="width:5em"></label></p>
+<div class="buttons"><button id="make">Preparar 20 segundos</button></div>
+<p id="status" role="status"></p>
+<div class="buttons" id="play" hidden><button data-n="0">▶ A</button><button data-n="1">▶ B</button><button data-n="2">▶ Original</button><button id="stop">Parar</button></div>
+<div class="buttons" id="vote" hidden><button data-v="0">Prefiero A</button><button data-v="1">Prefiero B</button></div><p id="score"></p></section></main>
+<script type="module">
+import {createKey} from './key.js';
+import {api} from './shared.js';
+const $=id=>document.getElementById(id),SECONDS=20,votes={stretch:0,granular:0};
+let context,source,gains=[],order;
+export async function render(buffer,key,engine,from=0,seconds=buffer.duration){
+ const rate=buffer.sampleRate,lead=.5,offline=new OfflineAudioContext(2,Math.ceil((seconds+lead)*rate),rate);
+ const unit=await createKey(offline,{engine}),node=offline.createBufferSource();
+ unit.set(key);node.buffer=buffer;node.connect(unit.input);unit.output.connect(offline.destination);
+ await new Promise(done=>setTimeout(done,100));  // the key reaches the worklet as a message
+ node.start(0,Math.max(0,from-lead+unit.latency),seconds+lead);
+ const out=await offline.startRendering(),cut=Math.round(lead*rate),trimmed=new AudioBuffer({numberOfChannels:2,length:out.length-cut,sampleRate:rate});
+ for(let c=0;c<2;c++)trimmed.copyToChannel(out.getChannelData(c).subarray(cut),c);
+ return {buffer:trimmed,latency:unit.latency,engine:unit.engine};
+}
+const rms=b=>{const d=b.getChannelData(0);let s=0;for(const x of d)s+=x*x;return Math.sqrt(s/d.length)||1e-6;};
+async function decode(id,name){return context.decodeAudioData(await (await fetch(`/media/${id}/${name}`)).arrayBuffer());}
+function hush(){try{source?.forEach(s=>s.stop());}catch{}source=null;for(const b of $('play').children)b.setAttribute('aria-pressed',false);}
+function hear(n){gains.forEach((g,i)=>g.gain.setTargetAtTime(i===n?g.level:0,context.currentTime,.01));for(const b of $('play').querySelectorAll('[data-n]'))b.setAttribute('aria-pressed',b.dataset.n==n);}
+$('make').onclick=async()=>{
+ hush();$('make').disabled=true;$('play').hidden=$('vote').hidden=true;$('status').textContent='Preparando…';context??=new AudioContext();await context.resume();
+ try{
+  const id=$('song').value,from=Number($('from').value),key=Number($('key').value),[music,voice]=await Promise.all([decode(id,'no_vocals'),decode(id,'vocals')]);
+  const mix=new AudioBuffer({numberOfChannels:2,length:music.length,sampleRate:music.sampleRate});
+  for(let c=0;c<2;c++){const a=music.getChannelData(c%music.numberOfChannels).slice(),b=voice.getChannelData(c%voice.numberOfChannels);for(let i=0;i<a.length;i++)a[i]+=b[i]||0;mix.copyToChannel(a,c);}
+  const at=Math.max(0,Math.min(from,mix.duration-SECONDS-1)),made={};
+  for(const engine of ['stretch','granular'])made[engine]=await render(mix,key,engine,at,SECONDS);
+  if(made.stretch.engine!=='stretch')throw new Error('El motor nuevo no cargó en este navegador.');
+  order=Math.random()<.5?['stretch','granular']:['granular','stretch'];
+  const buffers=[...order.map(e=>made[e].buffer),(await render(mix,0,'stretch',at,SECONDS)).buffer];
+  gains=buffers.map(b=>{const g=context.createGain();g.gain.value=0;g.level=Math.min(1,.12/rms(b));g.connect(context.destination);return g;});
+  $('play').buffers=buffers;$('play').hidden=$('vote').hidden=false;$('status').textContent='Listo. Cambiá entre A y B mientras suena.';
+ }catch(e){$('status').textContent=e.message;}finally{$('make').disabled=false;}
+};
+for(const b of $('play').querySelectorAll('[data-n]'))b.onclick=()=>{
+ if(!source){const when=context.currentTime+.05;source=$('play').buffers.map((buffer,i)=>{const s=context.createBufferSource();s.buffer=buffer;s.loop=true;s.connect(gains[i]);s.start(when);return s;});}
+ hear(Number(b.dataset.n));
+};
+$('stop').onclick=hush;
+for(const b of $('vote').children)b.onclick=()=>{votes[order[b.dataset.v]]++;$('vote').hidden=true;$('status').textContent=`A era ${order[0]==='stretch'?'el nuevo':'el anterior'}, B ${order[1]==='stretch'?'el nuevo':'el anterior'}.`;$('score').textContent=`Votos: nuevo ${votes.stretch}, anterior ${votes.granular}.`;};
+window.render=render;
+api('/api/songbook').then(list=>$('song').replaceChildren(...list.map(s=>new Option(`${s.artist} – ${s.title}`,s.id)))).catch(e=>$('status').textContent=e.message);
+</script></html>

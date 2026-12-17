@@ -4,6 +4,9 @@ Notable changes to KTVibes. To get the latest version, see [Updating](README.md#
 
 ## [Unreleased]
 
+### Changed
+- Key changes sound much cleaner: Signalsmith Stretch replaces the granular shifter, which wavered in volume and doubled drum hits. Lyrics and video stay in step with the sound at every key. Compare them at /static/ab.html.
+
 ### Added
 - Lyrics written by AI: a song LRCLIB has no lyrics for is transcribed from its vocals (NVIDIA GPU), using any published version of the song to correct words. "Fix with AI" does the same for a downloaded song whose lyrics are wrong, missing or out of sync.
 - A button on the remote and the TV starts the song over.
