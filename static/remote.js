@@ -95,20 +95,31 @@ for(const button of document.querySelectorAll('.react'))button.onclick=()=>{
  clearTimeout(button.timer);button.taps=(button.taps||0)+1;
  button.timer=setTimeout(()=>{toast(`Sent ${emoji}${button.taps>1?` ×${button.taps}`:''} to the device`);button.taps=0;},600);
 };
-// The key that suits the measured singer, for the song on stage.
-let tipFor=null,tip=null;
+// The key that suits whoever is singing, for the song on stage. Each phone remembers its own singer.
+const SINGER='ktvibes.singer';
+let tipFor=null,tips={},tip=null,singers=[],singerName='';
+try{singerName=localStorage.getItem(SINGER)||'';}catch{}
+function loadSingers(){
+ api('/api/singers').then(data=>{
+  singers=data.singers;if(!singers.some(s=>s.name===singerName))singerName=singers[0]?.name||'';
+  $('singer').replaceChildren(...singers.map(s=>{const o=el('option',s.name);o.value=s.name;return o;}));$('singer').value=singerName;$('singer-row').hidden=!singers.length;
+  tipFor=null;if(state)loadKeyTip();
+ }).catch(()=>{});
+}
+$('singer').onchange=()=>{singerName=$('singer').value;try{localStorage.setItem(SINGER,singerName);}catch{}showKeyTip();$('singer').blur();};
 function loadKeyTip(){
  const id=state?.current?.status==='ready'?state.current.id:null;if(id===tipFor)return;
- tipFor=id;tip=null;showKeyTip();
- if(id)api(`/api/songs/${id}/key`).then(result=>{if(tipFor===id){tip=result.suggestion;showKeyTip();}}).catch(()=>{});
+ tipFor=id;tips={};showKeyTip();
+ if(id)api(`/api/songs/${id}/key`).then(result=>{if(tipFor===id){tips=result.suggestions;showKeyTip();}}).catch(()=>{});
 }
 function showKeyTip(){
+ tip=tips[singerName];
  const signed=tip&&(tip.key>0?`+${tip.key}`:String(tip.key)),where=tip?.octave?`, singing an octave ${tip.octave<0?'lower':'higher'}`:'';
- $('key-tip').textContent=tip?(tip.key?`For your voice: ${signed}${where}`:`The original key suits you${where}`):'Find the key that suits your voice';
+ $('key-tip').textContent=tip?(tip.key?`Suggested for ${singerName}: ${signed}${where}`:`The original key suits ${singerName}${where}`):singers.length?(state?.current?'No key suggestion for this song':'Play a song to see a suggested key'):'Find the key that suits your voice';
  $('key-apply').hidden=!tip||tip.key===state.key;
 }
 $('key-apply').onclick=()=>{haptic(8);send({action:'key',value:tip.key});};
-addEventListener('pageshow',()=>{tipFor=null;if(state)loadKeyTip();});  // back from the lab with a new range
+addEventListener('pageshow',loadSingers);  // back from the lab with a new range
 const MIC_TONE=['mic-bass','mic-mid','mic-treble'];
 // Controls sheet: mix, key, speed, TV display and lyric fixes.
 function showControls(before){

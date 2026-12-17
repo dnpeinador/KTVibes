@@ -31,18 +31,26 @@ class APITests(unittest.TestCase):
             item.stop()
         self.temp.cleanup()
 
-    def test_singer_range_gives_a_key(self):
+    def test_each_singer_gets_a_key(self):
         import json
-        self.assertIsNone(self.client.get('/api/singer').json()['singer'])
-        self.assertEqual(self.client.put('/api/singer', json={'low': 50, 'high': 52}).status_code, 422)
-        self.assertEqual(self.client.put('/api/singer', json={'low': 45, 'high': 69}).json()['singer']['low'], 45)
+        put = lambda name, low, high: self.client.put('/api/singers', json={'name': name, 'low': low, 'high': high})
+        self.assertEqual(self.client.get('/api/singers').json()['singers'], [])
+        self.assertEqual(put('Ana', 50, 52).status_code, 422)
+        self.assertEqual(put('   ', 45, 69).status_code, 422)
+        put('Zoé', 45, 69)
+        put('Ana', 50, 70)
+        singers = put('  ana ', 57, 81).json()['singers']  # the same name replaces
+        self.assertEqual([(s['name'], s['low']) for s in singers], [('ana', 57), ('Zoé', 45)])
         folder = Path(self.temp.name, 'aaaaaaaaaaa')
         folder.mkdir()
         (folder / 'meta.json').write_text(json.dumps({'artist': 'A', 'title': 'B', 'duration': 60}))
         self.assertEqual(self.client.get('/api/songs/aaaaaaaaaaa/key').status_code, 409)
         (folder / 'range.json').write_text(json.dumps({'version': 1, 'seconds': 40, 'notes': {'62': .5, '67': .5}}))
         body = self.client.get('/api/songs/aaaaaaaaaaa/key').json()
-        self.assertEqual((body['low'], body['high'], body['suggestion']['key']), (62, 67, -3))
+        self.assertEqual((body['low'], body['high']), (62, 67))
+        self.assertEqual({name: s['key'] for name, s in body['suggestions'].items()}, {'ana': 0, 'Zoé': -3})
+        left = self.client.delete('/api/singers', params={'name': 'Zoé'}).json()['singers']
+        self.assertEqual([s['name'] for s in left], ['ana'])
 
     def test_current_lyrics_empty_stage(self):
         response = self.client.get('/api/current/lyrics')

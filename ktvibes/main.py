@@ -79,42 +79,64 @@ async def lab():
     return FileResponse(ROOT / "static/lab.html")
 
 class Singer(BaseModel):
-    """A measured vocal range, in MIDI notes."""
+    """A person's measured vocal range, in MIDI notes."""
+    name: str = Field(min_length=1, max_length=30)
     low: int = Field(ge=24, le=96)
     high: int = Field(ge=24, le=96)
 
-def singer() -> dict | None:
+    @field_validator("name", mode="before")
+    @classmethod
+    def tidy(cls, value):
+        return " ".join(value.split()) if isinstance(value, str) else value
+
+def load_singers() -> list[Singer]:
     try:
-        saved = Singer.model_validate_json((CACHE / "singer.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    easy_low, easy_high = pitch.comfort(saved.low, saved.high)
-    return {"low": saved.low, "high": saved.high, "easy_low": easy_low, "easy_high": easy_high}
+        return [Singer.model_validate(s) for s in json.loads((CACHE / "singers.json").read_text(encoding="utf-8"))]
+    except (OSError, ValueError, TypeError):
+        return []
 
-@app.get("/api/singer")
-async def get_singer():
-    return {"singer": singer(), "can_listen": pitch.can_listen()}
+def save_singers(singers: list[Singer]):
+    path = CACHE / "singers.json"
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps([s.model_dump() for s in singers], ensure_ascii=False), encoding="utf-8")
+    temporary.replace(path)
 
-@app.put("/api/singer")
-async def put_singer(range: Singer):
-    if range.high - range.low < 5:
+def describe_singers() -> dict:
+    singers = []
+    for s in sorted(load_singers(), key=lambda s: s.name.casefold()):
+        easy_low, easy_high = pitch.comfort(s.low, s.high)
+        singers.append({**s.model_dump(), "easy_low": easy_low, "easy_high": easy_high})
+    return {"singers": singers, "can_listen": pitch.can_listen()}
+
+@app.get("/api/singers")
+async def get_singers():
+    return describe_singers()
+
+@app.put("/api/singers")
+async def put_singer(singer: Singer):
+    """Save a measurement; the same name again replaces the old one."""
+    if singer.high - singer.low < 5:
         raise HTTPException(422, "That range is too narrow; measure it again")
-    (CACHE / "singer.json").write_text(range.model_dump_json(), encoding="utf-8")
-    return {"singer": singer(), "can_listen": pitch.can_listen()}
+    save_singers([s for s in load_singers() if s.name.casefold() != singer.name.casefold()] + [singer])
+    return describe_singers()
+
+@app.delete("/api/singers")
+async def delete_singer(name: str = Query(max_length=30)):
+    save_singers([s for s in load_singers() if s.name.casefold() != name.casefold()])
+    return describe_singers()
 
 @app.get("/api/songs/{video_id}/key")
 async def song_key(video_id: str):
-    """What a song asks of the voice, and the key change that suits the measured singer."""
+    """What a song asks of the voice, and the key change that suits each measured singer."""
     folder, _ = song_meta(video_id)
     try:
         sung = await asyncio.to_thread(pitch.song, folder)
     except (OSError, subprocess.CalledProcessError) as exc:
         raise HTTPException(409, "This song's vocals can't be measured") from exc
     if sung["seconds"] < 10:
-        return {"low": None, "high": None, "suggestion": None}  # an instrumental, or rap
+        return {"low": None, "high": None, "suggestions": {}}  # an instrumental, or rap
     low, high = pitch.span(sung["notes"])
-    voice_range = singer()
-    return {"low": low, "high": high, "suggestion": voice_range and pitch.suggest(sung["notes"], voice_range["low"], voice_range["high"])}
+    return {"low": low, "high": high, "suggestions": {s.name: pitch.suggest(sung["notes"], s.low, s.high) for s in load_singers()}}
 
 @app.get("/api/state")
 async def get_state():
