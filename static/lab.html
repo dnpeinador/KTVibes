@@ -1,0 +1,8 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#111313"><title>Laboratorio de voz · KTVibes</title><link rel="icon" href="/static/favicon-48.png" sizes="48x48" type="image/png"><link rel="stylesheet" href="/static/lab.css"></head><body>
+<main><header><a class="brand" href="/remote">KT<span>Vibes</span></a><a href="/remote">Volver al control</a></header>
+<h1>Laboratorio de voz</h1>
+<p id="lead">Medí hasta dónde llega tu voz y KTVibes te sugiere el tono de cada canción.</p>
+<section class="meter" aria-live="off"><div class="note"><b id="note">–</b><span id="tuning">Sin sonido</span></div><canvas id="trail" aria-label="Notas que estás cantando"></canvas></section>
+<section class="card"><h2 id="step-title"></h2><p id="step-text"></p><p id="reached" class="reached" role="status"></p><div class="actions"><button id="next" class="main"></button><button id="again" hidden>Repetir este paso</button></div></section>
+<section class="card" id="result" hidden><h2>Tu voz</h2><dl><div><dt>Rango completo</dt><dd id="full"></dd></div><div><dt>Zona cómoda estimada</dt><dd id="easy"></dd></div></dl><p>En el control, abrí <b>Settings → Sound → Key and speed</b>: vas a ver el tono sugerido para la canción que suena.</p></section>
+<p class="small">Tu voz se mide en esta PC y no se graba.</p><p id="error" role="alert"></p></main><script type="module" src="/static/lab.js"></script></body></html>

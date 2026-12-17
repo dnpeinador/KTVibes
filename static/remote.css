@@ -454,3 +454,4 @@ body:not([data-theme=classic]) #cheers .react{background:#232a1e}
 .welcome p{font:700 40px/1.08 'Space Grotesk',sans-serif;letter-spacing:-.6px;text-wrap:balance;color:var(--ink)}
 body.bare .dock{display:none}
 .mic-input{max-width:62%;height:40px;padding:0 10px;border:0;border-radius:12px;background:#ffffff12;color:var(--ink,#fff);font:inherit;font-size:14px}.mic-input option{background:#1d211f;color:#fff}#mic-error{color:#ffb4a8}
+.key-tip #key-tip{flex:1}.key-tip a.small{display:inline-flex;align-items:center;color:inherit;text-decoration:none}

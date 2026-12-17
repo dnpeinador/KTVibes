@@ -2,10 +2,12 @@ import asyncio
 from contextlib import asynccontextmanager, suppress
 import io
 import json
+import logging
 import os
 import shutil
 from pathlib import Path
 import socket
+import subprocess
 import math
 import qrcode
 import qrcode.image.svg
@@ -14,12 +16,13 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 from .queue import State
-from . import lyrics, songbook, stems, voice, worker, youtube
+from . import lyrics, pitch, songbook, stems, voice, worker, youtube
 
 ROOT = Path(__file__).resolve().parent.parent
 CACHE = Path(os.environ.get("KTVIBES_CACHE", ROOT / "cache"))
 PORT = int(os.environ.get("KTVIBES_PORT", 8765))
 state = State()
+log = logging.getLogger("ktvibes")
 
 @asynccontextmanager
 async def lifespan(app):
@@ -57,7 +60,7 @@ async def revalidate_static(request, call_next):
     # Pages load plain JS/CSS without a build step; revalidate so edits show up on reload.
     # Media too: a song's tracks keep their URL when converted to a new format or prepared again.
     response = await call_next(request)
-    if request.url.path.startswith(("/static/", "/media/")) or request.url.path in ("/", "/tv", "/remote"):
+    if request.url.path.startswith(("/static/", "/media/")) or request.url.path in ("/", "/tv", "/remote", "/lab"):
         response.headers["Cache-Control"] = "no-cache"
     return response
 
@@ -70,6 +73,48 @@ async def tv():
 @app.get("/remote")
 async def remote():
     return FileResponse(ROOT / "static/remote.html")
+
+@app.get("/lab")
+async def lab():
+    return FileResponse(ROOT / "static/lab.html")
+
+class Singer(BaseModel):
+    """A measured vocal range, in MIDI notes."""
+    low: int = Field(ge=24, le=96)
+    high: int = Field(ge=24, le=96)
+
+def singer() -> dict | None:
+    try:
+        saved = Singer.model_validate_json((CACHE / "singer.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    easy_low, easy_high = pitch.comfort(saved.low, saved.high)
+    return {"low": saved.low, "high": saved.high, "easy_low": easy_low, "easy_high": easy_high}
+
+@app.get("/api/singer")
+async def get_singer():
+    return {"singer": singer(), "can_listen": pitch.can_listen()}
+
+@app.put("/api/singer")
+async def put_singer(range: Singer):
+    if range.high - range.low < 5:
+        raise HTTPException(422, "That range is too narrow; measure it again")
+    (CACHE / "singer.json").write_text(range.model_dump_json(), encoding="utf-8")
+    return {"singer": singer(), "can_listen": pitch.can_listen()}
+
+@app.get("/api/songs/{video_id}/key")
+async def song_key(video_id: str):
+    """What a song asks of the voice, and the key change that suits the measured singer."""
+    folder, _ = song_meta(video_id)
+    try:
+        sung = await asyncio.to_thread(pitch.song, folder)
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise HTTPException(409, "This song's vocals can't be measured") from exc
+    if sung["seconds"] < 10:
+        return {"low": None, "high": None, "suggestion": None}  # an instrumental, or rap
+    low, high = pitch.span(sung["notes"])
+    voice_range = singer()
+    return {"low": low, "high": high, "suggestion": voice_range and pitch.suggest(sung["notes"], voice_range["low"], voice_range["high"])}
 
 @app.get("/api/state")
 async def get_state():
@@ -290,6 +335,35 @@ async def qr():
     out = io.BytesIO()
     qrcode.make(remote_url(), image_factory=qrcode.image.svg.SvgPathImage).save(out)
     return Response(out.getvalue(), media_type="image/svg+xml")
+
+@app.websocket("/ws/pitch")
+async def live_pitch(ws: WebSocket):
+    """The singer's pitch, 25 times a second, while the lab is open. Any message starts a new measurement."""
+    await ws.accept()
+    reach = pitch.Reach()
+    async def restart():
+        nonlocal reach
+        while True:
+            await ws.receive_text()
+            reach = pitch.Reach()
+    async def report():
+        async for midi, clarity in pitch.listen(state.mic_input):
+            reach.add(midi, clarity)
+            sung = clarity >= pitch.CLEAR and midi == midi
+            await ws.send_json({"midi": round(midi, 2) if sung else None, "range": reach.range()})
+    tasks = [asyncio.create_task(restart()), asyncio.create_task(report())]
+    try:
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        error = tasks[1].exception() if tasks[1] in done else None
+        if error and not isinstance(error, WebSocketDisconnect):
+            log.warning("Voice lab stopped", exc_info=error)
+            with suppress(Exception):
+                await ws.send_json({"error": str(error)})
+                await ws.close()
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 @app.websocket("/ws")
 async def websocket(ws: WebSocket):

@@ -95,6 +95,20 @@ for(const button of document.querySelectorAll('.react'))button.onclick=()=>{
  clearTimeout(button.timer);button.taps=(button.taps||0)+1;
  button.timer=setTimeout(()=>{toast(`Sent ${emoji}${button.taps>1?` ×${button.taps}`:''} to the device`);button.taps=0;},600);
 };
+// The key that suits the measured singer, for the song on stage.
+let tipFor=null,tip=null;
+function loadKeyTip(){
+ const id=state?.current?.status==='ready'?state.current.id:null;if(id===tipFor)return;
+ tipFor=id;tip=null;showKeyTip();
+ if(id)api(`/api/songs/${id}/key`).then(result=>{if(tipFor===id){tip=result.suggestion;showKeyTip();}}).catch(()=>{});
+}
+function showKeyTip(){
+ const signed=tip&&(tip.key>0?`+${tip.key}`:String(tip.key)),where=tip?.octave?`, singing an octave ${tip.octave<0?'lower':'higher'}`:'';
+ $('key-tip').textContent=tip?(tip.key?`For your voice: ${signed}${where}`:`The original key suits you${where}`):'Find the key that suits your voice';
+ $('key-apply').hidden=!tip||tip.key===state.key;
+}
+$('key-apply').onclick=()=>{haptic(8);send({action:'key',value:tip.key});};
+addEventListener('pageshow',()=>{tipFor=null;if(state)loadKeyTip();});  // back from the lab with a new range
 const MIC_TONE=['mic-bass','mic-mid','mic-treble'];
 // Controls sheet: mix, key, speed, TV display and lyric fixes.
 function showControls(before){
@@ -109,6 +123,7 @@ function showControls(before){
  for(const id of MIC_TONE){const value=state[id.replace('-','_')];if(document.activeElement!==$(id))$(id).value=value;$(`${id}-value`).textContent=`${value>0?'+':''}${value} dB`;}
  if(state.mic_engine==='native'&&state.mic!=='off'&&(before?.mic==='off'||!$('mic-input').options.length))loadMicrophones();
  if(document.activeElement!==$('mic-input'))$('mic-input').value=state.mic_input;
+ loadKeyTip();showKeyTip();
  $('key-down').disabled||=state.key<=-6;$('key-up').disabled||=state.key>=6;
  if(state.key!==before?.key)rollKey(state.key,before?state.key-before.key:0);
  $('offset-value').textContent=`${state.offset>=0?'+':''}${state.offset.toFixed(1)}s`;

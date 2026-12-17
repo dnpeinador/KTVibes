@@ -31,6 +31,19 @@ class APITests(unittest.TestCase):
             item.stop()
         self.temp.cleanup()
 
+    def test_singer_range_gives_a_key(self):
+        import json
+        self.assertIsNone(self.client.get('/api/singer').json()['singer'])
+        self.assertEqual(self.client.put('/api/singer', json={'low': 50, 'high': 52}).status_code, 422)
+        self.assertEqual(self.client.put('/api/singer', json={'low': 45, 'high': 69}).json()['singer']['low'], 45)
+        folder = Path(self.temp.name, 'aaaaaaaaaaa')
+        folder.mkdir()
+        (folder / 'meta.json').write_text(json.dumps({'artist': 'A', 'title': 'B', 'duration': 60}))
+        self.assertEqual(self.client.get('/api/songs/aaaaaaaaaaa/key').status_code, 409)
+        (folder / 'range.json').write_text(json.dumps({'version': 1, 'seconds': 40, 'notes': {'62': .5, '67': .5}}))
+        body = self.client.get('/api/songs/aaaaaaaaaaa/key').json()
+        self.assertEqual((body['low'], body['high'], body['suggestion']['key']), (62, 67, -3))
+
     def test_current_lyrics_empty_stage(self):
         response = self.client.get('/api/current/lyrics')
         self.assertEqual(response.status_code, 200)
