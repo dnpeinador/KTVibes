@@ -1,4 +1,5 @@
 import unittest
+import unittest.mock
 import numpy as np
 from ktvibes import tone
 
@@ -17,6 +18,10 @@ class ToneTests(unittest.TestCase):
         self.assertLess(dark["bass"], 0)
         self.assertGreater(dark["treble"], 2)
         self.assertTrue(all(abs(v) <= tone.LIMIT for v in (*thin.values(), *dark.values())))
+
+    def test_an_ordinary_voice_is_left_alone(self):
+        with unittest.mock.patch.object(tone, 'balance', return_value={'bass': -4, 'mid': -4.7, 'treble': -14.8}):
+            self.assertEqual(tone.suggest(phrase(6)), {'bass': 0, 'mid': 0, 'treble': 0})
 
     def test_silence_is_refused(self):
         with self.assertRaises(ValueError):

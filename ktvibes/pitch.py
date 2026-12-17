@@ -33,7 +33,7 @@ def track(frames):
     a, b, c = score[rows, at - 1], score[rows, at], score[rows, at + 1]
     curve = a - 2 * b + c
     lag = at + np.where(np.abs(curve) > 1e-9, .5 * (a - c) / np.where(np.abs(curve) > 1e-9, curve, 1), 0)
-    midi = 69 + 12 * np.log2(RATE / lag / 440)
+    midi = 69 + 12 * np.log2(RATE / np.clip(lag, 1, None) / 440)  # silent rows have no real lag
     loud = np.sqrt((frames ** 2).mean(1)) > .003
     return np.where((best > 0) & loud, midi, np.nan), np.where(loud, np.clip(best, 0, 1), 0)
 

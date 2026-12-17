@@ -85,6 +85,13 @@ $('next').onclick=async()=>{
 $('again').onclick=reset;
 // Sound: record a phrase, then compare it with and without the equaliser. Same filters as ktvibes/voice.py.
 const TONE=['bass','mid','treble'],db=v=>`${v>0?'+':''}${Math.round(v)} dB`;
+// Taste, added to the suggestion: an analysis can tell what a recording has, not how someone wants to sound.
+const STYLES={warm:{bass:3,mid:-1,treble:-4},natural:{bass:0,mid:0,treble:0},clear:{bass:-1,mid:1,treble:3}};
+const styled=style=>Object.fromEntries(TONE.map(t=>[t,Math.max(-12,Math.min(12,suggested[t]+STYLES[style][t]))]));
+function explain(){
+ const words={bass:['graves'],mid:['medios'],treble:['agudos']},more=TONE.filter(t=>suggested[t]<0).map(t=>words[t][0]),less=TONE.filter(t=>suggested[t]>0).map(t=>words[t][0]);
+ $('reading').textContent=!more.length&&!less.length?'Esta grabación ya tiene un equilibrio parecido al de voces de estudio.':`Comparada con voces de estudio, esta grabación tiene ${[more.length&&`más ${more.join(' y ')}`,less.length&&`menos ${less.join(' y ')}`].filter(Boolean).join(' y ')}.`;
+}
 let singer=null,suggested=null,context,buffer=null,playing=null,recording=false,matching=0;
 function filters(c){
  const cut=c.createBiquadFilter(),bass=c.createBiquadFilter(),mid=c.createBiquadFilter(),treble=c.createBiquadFilter();
@@ -95,7 +102,7 @@ const loudness=b=>{const d=b.getChannelData(0);let sum=0;for(const x of d)sum+=x
 const chosenTone=()=>Object.fromEntries(TONE.map(t=>[t,Number($(`t-${t}`).value)]));
 function setTone(values){for(const t of TONE)$(`t-${t}`).value=values[t];toneChanged();}
 async function toneChanged(){
- const values=chosenTone();for(const t of TONE)$(`t-${t}-value`).textContent=db(values[t]);
+ const values=chosenTone();for(const b of document.querySelectorAll('[data-style]')){const s=suggested&&styled(b.dataset.style);b.setAttribute('aria-pressed',!!s&&TONE.every(t=>s[t]===values[t]));}for(const t of TONE)$(`t-${t}-value`).textContent=db(values[t]);
  if(playing)for(const t of TONE)playing.chain[t].gain.setTargetAtTime(values[t],context.currentTime,.02);
  // Louder always sounds better, so level the two versions before comparing them.
  const mine=++matching;if(!buffer)return;
@@ -130,13 +137,14 @@ $('record').onclick=async()=>{
  try{
   const result=await api('/api/lab/take',{method:'POST'});
   buffer=await context.decodeAudioData(await (await fetch('/api/lab/take.wav')).arrayBuffer());
-  suggested=result.suggestion;$('tone-edit').hidden=false;setTone(suggested);
+  suggested=result.suggestion;explain();$('tone-edit').hidden=false;setTone(suggested);
   $('tone-status').textContent=result.clipped?'Saturó: bajá la ganancia de la placa y grabá de nuevo.':'Esta es mi sugerencia. Escuchá las dos y cambiá lo que quieras.';$('record').textContent='Grabar de nuevo';
  }catch(e){$('tone-status').textContent=e.message;}
  finally{clearInterval(timer);recording=false;$('record').disabled=$('tone-close').disabled=false;}
 };
 for(const t of TONE)$(`t-${t}`).oninput=toneChanged;
 $('hear-before').onclick=()=>hear('before');$('hear-after').onclick=()=>hear('after');
+for(const b of document.querySelectorAll('[data-style]'))b.onclick=()=>setTone(styled(b.dataset.style));
 $('tone-suggested').onclick=()=>setTone(suggested);$('tone-flat').onclick=()=>setTone({bass:0,mid:0,treble:0});
 $('tone-save').onclick=async()=>{
  try{voices(await api(`/api/singers/tone?keep=${$('keep').checked}&name=${encodeURIComponent(singer)}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(chosenTone())}));$('tone-status').textContent=`Guardado para ${singer}, y ya está en uso.`;}

@@ -9,6 +9,7 @@ SECONDS = 8
 BANDS = {"bass": (90, 260), "mid": (800, 1800), "treble": (4500, 10000)}
 BODY = (260, 4500)  # what the bands are compared with
 LIMIT = 6  # dB; past this an equaliser sounds worse than the problem
+NORMAL = 2.5  # dB; studio voices differ by more than this among themselves, so it needs no correction
 
 def balance(samples, rate=RATE) -> dict:
     """Level of each band against the body of the voice, in dB, over the parts with singing."""
@@ -37,7 +38,8 @@ def suggest(samples) -> dict:
         raise ValueError("No te escuché cantar. Acercate un poco al micrófono y probá de nuevo.")
     # A high voice has no notes down there: boosting its bass would only add rumble.
     target = {"bass": float(np.interp(np.median(sung), [55, 67], [-4.5, -15])), "mid": -5.5, "treble": -13.0}
-    return {name: int(round(max(-LIMIT, min(LIMIT, .6 * (target[name] - measured[name]))))) for name in BANDS}
+    missing = {name: target[name] - measured[name] for name in BANDS}
+    return {name: int(round(max(-LIMIT, min(LIMIT, .6 * gap)))) if abs(gap) > NORMAL else 0 for name, gap in missing.items()}
 
 def wav(samples) -> bytes:
     import soundfile as sf
