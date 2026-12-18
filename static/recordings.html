@@ -1,0 +1,19 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#111313"><title>Grabaciones · KTVibes</title><link rel="icon" href="/static/favicon-48.png" sizes="48x48" type="image/png"><link rel="stylesheet" href="/static/lab.css">
+<style>
+.take{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:12px 0;border-bottom:1px solid #ffffff1a}.take div{min-width:0}.take b,.take span{display:block;overflow-wrap:anywhere}.take span{color:var(--muted);font-size:14px}.take .actions{gap:8px}
+.take[aria-current=true] b{color:var(--lime)}#player label{display:flex;justify-content:space-between;margin-top:14px;font-weight:600}#player label span{color:var(--muted);font-weight:400;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--lime)}.sync{display:flex;align-items:center;gap:10px;margin-top:6px}.sync b{min-width:5em;text-align:center;font-variant-numeric:tabular-nums}.sync button{min-height:40px;padding:0 14px}
+</style></head><body>
+<main><header><a class="brand" href="/remote">KT<span>Vibes</span></a><a href="/remote">Volver al control</a></header>
+<h1>Grabaciones</h1>
+<p id="lead">Cada canción que cantás con el micrófono prendido queda grabada un rato: guardala desde el control al terminar, o acá.</p>
+<section class="card" id="waiting-card" hidden><h2>Sin guardar</h2><p class="small">Se borran solas a los 15 minutos de terminar la canción.</p><div id="waiting"></div></section>
+<section class="card" id="player" hidden><h2 id="now"></h2><p id="status" class="small" role="status"></p>
+<div id="controls" hidden><div class="actions"><button id="play" class="main">▶ Escuchar</button><button id="download">Descargar</button></div>
+<label for="seek">Posición <span id="where">0:00</span></label><input id="seek" type="range" min="0" step="0.1" value="0">
+<label for="music">Música <span id="music-value"></span></label><input id="music" type="range" min="0" max="1.5" step="0.01" value="1">
+<label for="voice">Voz <span id="voice-value"></span></label><input id="voice" type="range" min="0" max="1.5" step="0.01" value="1">
+<label>Sincronización <span>voz antes o después</span></label><div class="sync"><button id="earlier" aria-label="Voz 10 milisegundos antes">−10 ms</button><b id="nudge">0 ms</b><button id="later" aria-label="Voz 10 milisegundos después">+10 ms</button></div></div></section>
+<section class="card"><h2>Guardadas</h2><div id="saved"><p class="small">Todavía no hay grabaciones guardadas.</p></div></section>
+<p id="error" role="alert"></p></main>
+<script type="module" src="/static/recordings.js"></script></body></html>

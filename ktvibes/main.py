@@ -13,18 +13,19 @@ import uuid
 import math
 import qrcode
 import qrcode.image.svg
-from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Path as Path_, Query, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 from .queue import State
-from . import lyrics, pitch, songbook, stems, tone, transcribe, voice, worker, youtube
+from . import lyrics, perform, pitch, songbook, stems, tone, transcribe, voice, worker, youtube
 
 ROOT = Path(__file__).resolve().parent.parent
 CACHE = Path(os.environ.get("KTVIBES_CACHE", ROOT / "cache"))
 PORT = int(os.environ.get("KTVIBES_PORT", 8765))
 state = State()
 log = logging.getLogger("ktvibes")
+recorder = perform.Recorder(CACHE)
 
 @asynccontextmanager
 async def lifespan(app):
@@ -36,6 +37,7 @@ async def lifespan(app):
     if voice.available():
         state.mic_engine = "native"
         tasks.append(asyncio.create_task(voice.run(state)))
+        tasks.append(asyncio.create_task(recorder.run(state)))
     try:
         yield
     finally:
@@ -79,6 +81,53 @@ async def remote():
 @app.get("/lab")
 async def lab():
     return FileResponse(ROOT / "static/lab.html")
+
+@app.get("/recordings")
+async def recordings():
+    return FileResponse(ROOT / "static/recordings.html")
+
+TAKE_ID = r"^[0-9a-f]{32}$"
+
+@app.get("/api/performances")
+async def performances():
+    """Saved performances, newest first, and the takes still waiting for an answer."""
+    saved = await asyncio.to_thread(recorder.saved)
+    for take in saved:
+        take["music"] = (CACHE / take["song"]["id"] / "no_vocals.opus").exists()  # the song may since have been deleted
+    return {"saved": saved, "waiting": recorder.brief()}
+
+@app.post("/api/performances/{take_id}")
+async def keep_performance(take_id: str = Path_(pattern=TAKE_ID)):
+    if take_id not in recorder.pending:
+        raise HTTPException(404, "That take is gone: unsaved takes last 15 minutes")
+    try:
+        kept = await recorder.keep(take_id, state)
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise HTTPException(500, "Couldn't save the recording") from exc
+    finally:
+        await state.broadcast(persist=False)
+    return kept
+
+@app.patch("/api/performances/{take_id}")
+async def nudge_performance(take_id: str = Path_(pattern=TAKE_ID), nudge: float = Query(ge=-.5, le=.5)):
+    try:
+        return await asyncio.to_thread(recorder.nudge, take_id, nudge)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(404, "No such recording") from exc
+
+@app.delete("/api/performances/{take_id}")
+async def forget_performance(take_id: str = Path_(pattern=TAKE_ID)):
+    if not await asyncio.to_thread(recorder.forget, take_id, state):
+        raise HTTPException(404, "No such recording")
+    await state.broadcast(persist=False)
+    return {"deleted": take_id}
+
+@app.get("/api/performances/{take_id}/voice.opus")
+async def performance_voice(take_id: str = Path_(pattern=TAKE_ID)):
+    path = recorder.root / take_id / "voice.opus"
+    if not path.is_file():
+        raise HTTPException(404, "No such recording")
+    return FileResponse(path, media_type="audio/ogg")
 
 class Tone(BaseModel):
     """Voice equaliser, in dB."""

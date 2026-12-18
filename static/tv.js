@@ -6,7 +6,10 @@ video.muted=true;
 let breather=0,guide,state,lyrics=[],firstLine=-1,stemGain=1,currentKey=null,context,musicGain,voiceGain,keyChange,mic,enabled=false,activeLine=-1,starting=false,generation=0,lastReport=0,seekTo=null,serverSkew=0,buffering=false,videoStarting=false,lyricsPositioned=false,lastSeek=0,shownPair='',fitKey='';
 const error=text=>$('tv-error').textContent=text;
 // What the room hears now: the key change holds the sound back a little, so lyrics and picture wait for it.
-const heardAt=position=>position-(keyChange?.latency||0)*music.playbackRate,heard=()=>heardAt(music.currentTime);
+// Away from normal speed Firefox time-stretches the media itself, which delays it by about 26 ms more (measured at
+// 0.5x to 1.5x with the TV's own output recorded, bench/README.md).
+const STRETCHED=.026;
+const heardAt=position=>position-((keyChange?.latency||0)+(music.playbackRate!==1?STRETCHED:0))*music.playbackRate,heard=()=>heardAt(music.currentTime);
 // This screen remembers its own display settings and restores them each time it (re)connects.
 const SETTINGS='ktvibes.tv-settings',SETTING_KEYS=['lyric_scale','vocal','guide','video_mode','lyric_mode'];let restoring=false;
 // On (re)connect, also tell the server whether sound is on, so remotes know if playback can start.
@@ -412,7 +415,8 @@ function frame(now){
    }
    $('elapsed').textContent=clock(music.currentTime);$('progress').parentElement.style.setProperty('--p',Math.min(1,music.currentTime/(state.current.duration||1)));
    if(classic()&&state.current.music_end&&!music.paused&&music.currentTime>=state.current.music_end)finish();
-   if(now-lastReport>2000&&!music.paused){lastReport=now;send({action:'progress',key:currentKey,position:music.currentTime});}
+   // While a take is recorded, often: they are how the recording is put back in step with the song (perform.py).
+   if(now-lastReport>(state.recording?250:2000)&&!music.paused){lastReport=now;send({action:'progress',key:currentKey,position:music.currentTime,heard:heard(),rate:music.playbackRate,at:performance.timeOrigin+performance.now()});}
   }
  }
  requestAnimationFrame(frame);

@@ -8,6 +8,7 @@ Notable changes to KTVibes. To get the latest version, see [Updating](README.md#
 - Key changes sound much cleaner: Signalsmith Stretch replaces the granular shifter, which wavered in volume and doubled drum hits. Lyrics and video stay in step with the sound at every key. Compare them at /static/ab.html.
 
 ### Added
+- Recordings: each song sung with the microphone on is recorded, and when it ends the remote offers to save it. `/recordings` (Microphone › Recordings) plays a saved one back over the song in the key and speed it was sung, with the singer's voice sound, and downloads the mix as a WAV file (Linux with PipeWire).
 - Each singer's key is remembered for each song: the next time they sing it, it starts there. A song queued from a phone is sung by that phone's singer ("Who is singing"), and changing the singer mid-song brings their key. Back to the original key forgets it.
 - The microphone evens out loud and soft phrases, softens sharp "s" sounds and never clips: a compressor, de-esser and limiter of KTVibes' own run inside PipeWire with no added delay. "Even out volume" and "Soften s sounds" are in the remote's microphone settings (Linux with PipeWire and a C compiler).
 - Lyrics written by AI: a song LRCLIB has no lyrics for is transcribed from its vocals (NVIDIA GPU), using any published version of the song to correct words. "Fix with AI" does the same for a downloaded song whose lyrics are wrong, missing or out of sync.

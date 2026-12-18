@@ -78,3 +78,37 @@ microphone and preamp; on a hotter setup, lower "Even out volume".
 from soft to loud with some "s" in it. Move "Even out volume" between 0 % and 50 % and switch "Soften s sounds" off and
 on: both change while you sing, without a gap. With 0 % and Off, the voice is as it was before this change, except for
 the limiter, which never acts below -1 dBFS.
+
+# Recordings
+
+`ktvibes/perform.py` records the singer while a song is on stage with the PipeWire microphone on: the voice as the
+microphone gave it, before any effect, read with `parec` beside the live chain (which keeps its 128-sample cycle: a
+second reader adds nothing to it). When the song ends the remote offers to save the take; unanswered, it waits in
+`/recordings` for 15 minutes, then goes. A take with less than 15 seconds of voice is dropped at once.
+
+**Keeping it in step.** The voice is recorded by the server and the song is played by Firefox, so the take keeps both
+clocks: when each chunk of voice arrived, and, four times a second while recording, where the TV says the song is
+(`heard()`, in its own `performance` time). Runs of reports at one speed and key become segments; a pause, seek, key
+or speed change starts a new one at the control that caused it. `/recordings` renders the music under each segment
+through the same key change (`key.js`, offline) and plays the dry voice over it with the singer's equaliser,
+compressor and reverb (`createVoice` in `mic.js`).
+
+Measured with the TV's own output as the "microphone" (a virtual sink's monitor), on a click track whose clicks fall
+on whole seconds, so each recorded click shows how far the timeline is off:
+
+| Stretch of the take | Error |
+|---|---|
+| Normal speed, original key or ±2/−3, after a seek | -2.6 to +1.4 ms (spread under 0.5 ms) |
+| After pause and play | about +13 ms |
+| Speed 1.25 or 1.5 | -4 to -1 ms |
+| Speed 0.75 | about -12 ms |
+| Speed 0.5 | about +27 ms |
+
+That needed two constants: 28 ms from a reported position to the sound reaching the recording (`perform.LATENCY`),
+and 26 ms more whenever Firefox plays the media off normal speed, which it time-stretches itself (`STRETCHED` in
+`tv.js`; this also brings the lyrics and video closer at those speeds). The page rendered 110 s of music for
+playback in 4.3 s.
+
+**Limits.** The loopback has no converters or headphones; those add a few milliseconds the page's "Sincronización"
+buttons can take away (±10 ms steps, saved with the take). The de-esser is not applied on playback. If the song is
+deleted from the library, its recordings play the voice alone. Recording needs the PipeWire microphone (Linux).

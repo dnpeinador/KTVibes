@@ -70,6 +70,11 @@ class State:
         self.mic_engine = "browser"  # browser (static/mic.js on the TV) | native (voice.py)
         self.mic_error = ""
         self.voice_wake = asyncio.Event()  # something voice.py may care about changed
+        self.record_wake = asyncio.Event()  # the same, for perform.py
+        self.recording = False  # a take is being recorded: the TV reports its position more often
+        self.takes = []  # finished takes waiting for someone to save them (perform.Recorder.brief)
+        self.on_control = None  # perform.py listens to the controls while recording
+        self.progress_sent = 0.0  # last broadcast prompted by a position report
         self.seek_id = 0
         self.position = 0.0
         self.transition_until = 0.0
@@ -100,6 +105,7 @@ class State:
         return {"current": brief(self.current), "upcoming": [brief(i) for i in self.upcoming], "playing": self.playing,
                 "offset": self.offset, "vocal": self.vocal, "music": self.music, "guide": self.guide, "guides": self.guides(), "lyric_scale": self.lyric_scale, "video_mode": self.video_mode, "lyric_mode": self.lyric_mode, "theme": self.theme, "room_ends": self.room_ends, "time_up": self.time_up(), "speed": self.speed, "key": self.key,
                 "singer": self.singer, "key_saved": bool(self.key) and self.saved_key() == self.key,
+                "recording": self.recording, "takes": self.takes,
                 "mic": self.mic, "mic_level": self.mic_level, "mic_effect": self.mic_effect, "mic_monitor": self.mic_monitor,
                 "mic_bass": self.mic_bass, "mic_mid": self.mic_mid, "mic_treble": self.mic_treble, "mic_compress": self.mic_compress, "mic_deess": self.mic_deess, "mic_input": self.mic_input, "mic_engine": self.mic_engine, "mic_error": self.mic_error, "seek_id": self.seek_id, "position": self.position,
                 "transition_until": self.transition_until, "server_time": time.time(),
@@ -151,6 +157,7 @@ class State:
 
     async def broadcast(self, persist=True):
         self.voice_wake.set()
+        self.record_wake.set()
         async with self.broadcast_lock:
             self.revision += 1
             if persist:
@@ -311,6 +318,8 @@ class State:
         if action in ("ended", "progress"):
             if sender is not self.player or not self.current or message.get("key") != self.current["key"]:
                 return
+        if self.on_control:
+            self.on_control(action, message)
         if action == "react":
             # A cheer goes straight to the TV and changes nothing, so there is nothing to save or broadcast.
             if message.get("value") not in REACTIONS:
@@ -441,6 +450,11 @@ class State:
             self.position = max(0, min(number(message["position"]), self.current["duration"]))
         else:
             raise ValueError("Unknown control")
+        if action == "progress":
+            # While recording they come four times a second; the others need them no more than every two.
+            if time.monotonic() - self.progress_sent < 2:
+                return
+            self.progress_sent = time.monotonic()
         self.promote()
         self.wake.set()
         # Position reports arrive every two seconds; saving them occasionally is enough to resume after a restart.

@@ -134,6 +134,12 @@ $('key-apply').onclick=()=>{haptic(8);send({action:'key',value:tip.key});};
 addEventListener('pageshow',loadSingers);  // back from the lab with a new range
 const MIC_TONE=['mic-bass','mic-mid','mic-treble'];
 // Controls sheet: mix, key, speed, TV display and lyric fixes.
+// A take just recorded (ktvibes/perform.py): offer to keep it. Unanswered, it waits in Recordings for 15 minutes.
+function offerTake(before){
+ const fresh=before&&(state.takes||[]).find(t=>!(before.takes||[]).some(o=>o.id===t.id));
+ if(!fresh)return;
+ toast(`Save ${fresh.singer?`${fresh.singer}’s`:'the'} take of ${fresh.title}?`,{label:'Save',run:()=>api(`/api/performances/${fresh.id}`,{method:'POST'}).then(()=>toast('Saved. Hear it in Microphone › Recordings')).catch(error=>toast(error.message,undefined,'err'))});
+}
 function showControls(before){
  for(const id of ['skip','restart','earlier','later','lyric-version','lyric-ai','scrub','key-down','key-up'])$(id).disabled=!state.current;
  $('scrub').max=state.current?.duration||1;
@@ -143,6 +149,7 @@ function showControls(before){
  for(const b of document.querySelectorAll('.presets [data-vocal]'))b.setAttribute('aria-pressed',Math.abs(b.dataset.vocal-state.vocal)<.005&&Math.abs(b.dataset.music-state.music)<.005);
  for(const b of document.querySelectorAll('.presets [data-mic]'))b.setAttribute('aria-pressed',b.dataset.mic===state.mic);
  $('mic-more').hidden=state.mic==='off';$('mic-dynamics').hidden=state.mic_engine!=='native';  // only PipeWire has them
+ offerTake(before);
  $('mic-error').hidden=!state.mic_error;$('mic-error').textContent=state.mic_error||'';
  for(const id of MIC_TONE){const value=state[id.replace('-','_')];if(document.activeElement!==$(id))$(id).value=value;$(`${id}-value`).textContent=`${value>0?'+':''}${value} dB`;}
  if(state.mic_engine==='native'&&state.mic!=='off'&&(before?.mic==='off'||!$('mic-input').options.length))loadMicrophones();
