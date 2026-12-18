@@ -96,22 +96,30 @@ for(const button of document.querySelectorAll('.react'))button.onclick=()=>{
  clearTimeout(button.timer);button.taps=(button.taps||0)+1;
  button.timer=setTimeout(()=>{toast(`Sent ${emoji}${button.taps>1?` ×${button.taps}`:''} to the device`);button.taps=0;},600);
 };
-// The key that suits whoever is singing, for the song on stage. Each phone remembers its own singer.
+// The key that suits whoever is singing, for the song on stage. The room knows who is on stage (state.singer);
+// each phone also remembers its own singer, who sings the songs it queues.
 const SINGER='ktvibes.singer';
 let tipFor=null,tips={},tip=null,singers=[],singerName='';
 try{singerName=localStorage.getItem(SINGER)||'';}catch{}
+const mySinger=()=>{try{return localStorage.getItem(SINGER)||singerName;}catch{return singerName;}};
+function followStage(){  // the select shows who is singing now, once someone is
+ if(!state?.singer||!singers.some(s=>s.name===state.singer)||state.singer===singerName||document.activeElement===$('singer'))return;
+ singerName=state.singer;$('singer').value=singerName;showKeyTip();
+}
 function loadSingers(){
  api('/api/singers').then(data=>{
   singers=data.singers;if(!singers.some(s=>s.name===singerName))singerName=singers[0]?.name||'';
   $('singer').replaceChildren(...singers.map(s=>{const o=el('option',s.name);o.value=s.name;return o;}));$('singer').value=singerName;$('singer-row').hidden=!singers.length;
-  tipFor=null;if(state)loadKeyTip();
+  tipFor=null;if(state){loadKeyTip();followStage();}
  }).catch(()=>{});
 }
 $('singer').onchange=()=>{singerName=$('singer').value;try{localStorage.setItem(SINGER,singerName);}catch{}showKeyTip();$('singer').blur();
+ send({action:'singer',value:singerName});  // brings their saved key for this song, if any
  const tone=singers.find(s=>s.name===singerName)?.tone;  // each voice brings its own equaliser
  if(tone){for(const t of ['bass','mid','treble'])send({action:`mic_${t}`,value:tone[t]});toast(`Using ${singerName}’s voice sound`);}
 };
 function loadKeyTip(){
+ followStage();
  const id=state?.current?.status==='ready'?state.current.id:null;if(id===tipFor)return;
  tipFor=id;tips={};showKeyTip();
  if(id)api(`/api/songs/${id}/key`).then(result=>{if(tipFor===id){tips=result.suggestions;showKeyTip();}}).catch(()=>{});
@@ -160,7 +168,7 @@ function rollKey(key,direction){
   old.animate([{transform:'none',opacity:1},{transform:`translateY(${-60*d}px) scale(.6)`,opacity:0}],{duration:350,easing:'cubic-bezier(.4,0,.2,1)',fill:'forwards'}).onfinish=()=>old.remove();
   next.animate([{transform:`translateY(${60*d}px) scale(.6)`,opacity:0},{transform:'none',opacity:1}],{duration:500,easing:'cubic-bezier(.34,1.56,.64,1)'});
  }else old.remove();
- $('key-note').classList.toggle('orig',key===0);$('key-note').textContent=key===0?'Original key':`${Math.abs(key)} semitone${Math.abs(key)>1?'s':''} ${key>0?'higher':'lower'}`;
+ $('key-note').classList.toggle('orig',key===0);$('key-note').textContent=key===0?'Original key':`${Math.abs(key)} semitone${Math.abs(key)>1?'s':''} ${key>0?'higher':'lower'}${state?.key_saved?` · ${state.singer?`${state.singer}’s`:'saved'} key`:''}`;
 }
 $('key-down').onclick=()=>{haptic(8);send({action:'key',value:state.key-1});};
 $('key-up').onclick=()=>{haptic(8);send({action:'key',value:state.key+1});};
@@ -465,7 +473,7 @@ function songRow(song){
  const queue=async path=>{
   if(add.disabled)return;add.disabled=true;
   const before=state.upcoming.map(i=>i.key);
-  try{const item=await post(path,{id:song.id,...song.parsed});haptic([10,40,10]);flyToQueue(art);addedToast(item,path,before);}
+  try{const item=await post(path,{id:song.id,...song.parsed,singer:mySinger()});haptic([10,40,10]);flyToQueue(art);addedToast(item,path,before);}
   catch(error){toast(error.message,undefined,'err');}finally{add.disabled=false;}
  };
  add.onclick=()=>queue('/api/queue');text.onclick=art.onclick=()=>{if(add.hidden)return songSheet(song,queue);queue('/api/queue');};
@@ -615,7 +623,7 @@ function showResult(song,list=$('results'),wrap=pick,index=-1){
  const add=async(button,path,said,message)=>{
   button.disabled=true;const before=state.upcoming.map(i=>i.key);
   try{
-   const item=await post(path,{id:song.id,...song.parsed});icon(status,'added');mark('added',...said);haptic([10,40,10]);flyToQueue(image);
+   const item=await post(path,{id:song.id,...song.parsed,singer:mySinger()});icon(status,'added');mark('added',...said);haptic([10,40,10]);flyToQueue(image);
    // Default: where it landed in the queue, with Undo. Classic keeps its own wording (classic-remote.js reads it).
    if(isClassic())toast(message);else addedToast(item,path,before);
   }

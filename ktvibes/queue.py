@@ -28,6 +28,8 @@ SAVE_EVERY = 10  # seconds between queue.json writes for position reports alone
 BREATHER = 4  # seconds between one song ending and the next starting
 SCORE_HOLD = 5  # Classic: the score shows this long when a song is sung to the end, before the 예약곡 board
 ROOM_MINUTES = 30  # a Classic room starts with this much singing time
+KEYS_KEPT = 2000  # songs whose keys are remembered; the least recently changed go first
+SINGER_NAME = 30  # characters, as in the voice lab
 
 def number(value) -> float:
     """Control values arrive as JSON; reject text and NaN/inf before clamping."""
@@ -55,6 +57,8 @@ class State:
         self.room_ends = None  # unix time a Classic room's singing time runs out
         self.speed = 1.0  # playback tempo, 0.5-1.5; pitch is kept
         self.key = 0  # pitch shift in semitones, -6..+6
+        self.singer = ""  # who sings the song on stage: a voice lab name, or "" for nobody in particular
+        self.keys = {}  # video id -> {singer, casefolded: the key they last chose for it}; 0 is not stored
         self.mic = "off"  # microphone effect preset; the microphone is closed when "off"
         self.mic_level = 0.8  # voice volume at the speakers, 0-1.5
         self.mic_effect = 0.5  # how much reverb and echo, 0-1
@@ -95,6 +99,7 @@ class State:
         brief = lambda item: item if lyrics or item is None else {k: v for k, v in item.items() if k != "lyrics"}
         return {"current": brief(self.current), "upcoming": [brief(i) for i in self.upcoming], "playing": self.playing,
                 "offset": self.offset, "vocal": self.vocal, "music": self.music, "guide": self.guide, "guides": self.guides(), "lyric_scale": self.lyric_scale, "video_mode": self.video_mode, "lyric_mode": self.lyric_mode, "theme": self.theme, "room_ends": self.room_ends, "time_up": self.time_up(), "speed": self.speed, "key": self.key,
+                "singer": self.singer, "key_saved": bool(self.key) and self.saved_key() == self.key,
                 "mic": self.mic, "mic_level": self.mic_level, "mic_effect": self.mic_effect, "mic_monitor": self.mic_monitor,
                 "mic_bass": self.mic_bass, "mic_mid": self.mic_mid, "mic_treble": self.mic_treble, "mic_compress": self.mic_compress, "mic_deess": self.mic_deess, "mic_input": self.mic_input, "mic_engine": self.mic_engine, "mic_error": self.mic_error, "seek_id": self.seek_id, "position": self.position,
                 "transition_until": self.transition_until, "server_time": time.time(),
@@ -112,6 +117,11 @@ class State:
         self.played = saved["played"] if isinstance(saved.get("played"), dict) else seed()
         self.theme = saved.get("theme") if saved.get("theme") in DISPLAY["theme"] else "default"
         self.room_ends = float(saved["room_ends"]) if self.theme == "classic" and isinstance(saved.get("room_ends"), (int, float)) else None
+        if isinstance(saved.get("keys"), dict):
+            self.keys = {song: {who: int(max(-6, min(6, k))) for who, k in keys.items() if isinstance(k, int)}
+                         for song, keys in saved["keys"].items() if isinstance(keys, dict)}
+        if isinstance(saved.get("singer"), str):
+            self.singer = saved["singer"][:SINGER_NAME]
         for name, value in (saved.get("mic") or {}).items():
             if name in MIC_SAVED and isinstance(value, type(getattr(self, name))):
                 setattr(self, name, value)
@@ -120,6 +130,8 @@ class State:
             entries = [saved["current"], *entries]
         for entry in entries:
             item = self.entry(entry["id"], entry["artist"], entry["title"])
+            if isinstance(entry.get("singer"), str) and entry["singer"]:
+                item["singer"] = entry["singer"][:SINGER_NAME]
             if entry is saved.get("current"):
                 item["resume"] = float(entry.get("position") or 0)
             self.upcoming.append(item)
@@ -128,10 +140,10 @@ class State:
     def save(self):
         if self.path is None:
             return
-        brief = lambda i: {"id": i["id"], "artist": i["artist"], "title": i["title"]}
+        brief = lambda i: {"id": i["id"], "artist": i["artist"], "title": i["title"], **({"singer": i["singer"]} if i.get("singer") else {})}
         data = {"current": self.current and {**brief(self.current), "position": self.position},
                 "upcoming": [brief(i) for i in self.upcoming if i["status"] != "error"], "played": self.played,
-                "theme": self.theme, "room_ends": self.room_ends,
+                "theme": self.theme, "room_ends": self.room_ends, "singer": self.singer, "keys": self.keys,
                 "mic": {name: getattr(self, name) for name in MIC_SAVED}}
         temporary = self.path.with_suffix(".tmp")
         temporary.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
@@ -178,7 +190,8 @@ class State:
         self.current = None
         self.position = 0
         self.offset = 0
-        # Tempo and key suit one singer and one song, so each song starts as recorded.
+        # Tempo suits one singer and one song, so each song starts as recorded, and in the key its
+        # singer chose for it last time (promote).
         self.speed = 1.0
         self.key = 0
         # A short breather between songs shows who's up next; a song on an empty stage starts at once.
@@ -193,6 +206,9 @@ class State:
             if candidate and candidate["status"] == "ready":
                 self.upcoming.remove(candidate)
                 self.current = candidate
+                if candidate.get("singer"):  # queued from a phone that knows who will sing it
+                    self.singer = candidate["singer"]
+                self.key = self.saved_key() or 0
                 self.position = candidate.pop("resume", 0)
                 self.played[candidate["id"]] = time.time()
                 if len(self.played) > HISTORY:
@@ -209,6 +225,29 @@ class State:
     def entry(video_id, artist, title):
         return {"key": uuid.uuid4().hex, "id": video_id, "artist": artist, "title": title,
                 "status": "queued", "lyrics": [], "duration": 0, "error": None}
+
+    def saved_key(self):
+        """The key the singer on stage last chose for the song on stage, or None."""
+        return self.current and self.keys.get(self.current["id"], {}).get(self.singer.casefold())
+
+    def remember_key(self):
+        """Keep the key for this song and singer: the next time they sing it, it starts there."""
+        if not self.current:
+            return
+        song = self.keys.pop(self.current["id"], {})  # popped and put back: the most recently changed go last
+        song[self.singer.casefold()] = self.key
+        song = {who: key for who, key in song.items() if key}
+        if song:
+            self.keys[self.current["id"]] = song
+        while len(self.keys) > KEYS_KEPT:
+            self.keys.pop(next(iter(self.keys)))
+
+    def forget_singer(self, name):
+        """A singer removed from the voice lab takes their keys along."""
+        for song in list(self.keys):
+            self.keys[song].pop(name.casefold(), None)
+            if not self.keys[song]:
+                del self.keys[song]
 
     def remember_offset(self):
         """Keep the lyric timing nudge in the song's meta.json, so it applies next time too."""
@@ -352,6 +391,14 @@ class State:
             self.speed = round(max(0.5, min(1.5, number(message["value"]))), 2)
         elif action == "key":
             self.key = int(max(-6, min(6, round(number(message["value"])))))
+            self.remember_key()
+        elif action == "singer":
+            name = message.get("value")
+            if not isinstance(name, str) or len(name) > SINGER_NAME:
+                raise ValueError("Unknown singer")
+            self.singer = " ".join(name.split())
+            if self.current and self.saved_key() is not None:
+                self.key = self.saved_key()  # their key for this song; with none saved, the key stays as it is
         elif action == "guide":
             modes = self.guides()
             if message.get("value") == "cycle":

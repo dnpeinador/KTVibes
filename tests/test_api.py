@@ -69,7 +69,9 @@ class APITests(unittest.TestCase):
         self.assertEqual(recording('../history').status_code, 422)
         self.client.delete('/api/singers/history', params={'name': 'Zoé', 'id': 'a' * 32})
         self.assertEqual((recording('a' * 32).status_code, len(history())), (404, 2))
+        self.main.state.keys = {'abcdefghijk': {'zoé': 2, 'ana': -1}}
         left = self.client.delete('/api/singers', params={'name': 'Zoé'}).json()['singers']
+        self.assertEqual(self.main.state.keys, {'abcdefghijk': {'ana': -1}})  # their keys go too
         self.assertEqual([s['name'] for s in left], ['ana'])
         self.assertEqual(len(list(Path(self.temp.name, 'voices').iterdir())), 1)  # their recordings go too
 
@@ -189,6 +191,12 @@ class APITests(unittest.TestCase):
                     (cache / video_id / f'{name}.opus').touch()
         (cache / 'ccccccccccc').mkdir()  # audio only
         self.assertEqual(self.client.get('/api/ambient').json(), ['bbbbbbbbbbb'])
+
+    def test_queued_songs_know_who_sings_them(self):
+        song = {'id': 'abcdefghijk', 'artist': 'IU', 'title': '좋은 날'}
+        self.assertEqual(self.client.post('/api/queue', json={**song, 'singer': '  Diego '}).json()['singer'], 'Diego')
+        self.assertNotIn('singer', self.client.post('/api/queue/next', json={**song, 'id': 'bbbbbbbbbbb', 'singer': ''}).json())
+        self.assertEqual(self.client.post('/api/queue', json={**song, 'id': 'ccccccccccc', 'singer': 'x' * 31}).status_code, 422)
 
     def test_duplicate_queue_request_conflicts(self):
         song = {'id': 'abcdefghijk', 'artist': 'IU', 'title': '좋은 날'}

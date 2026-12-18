@@ -151,6 +151,56 @@ class QueueTests(unittest.IsolatedAsyncioTestCase):
         await state.control({'action': 'key', 'value': -9})
         self.assertEqual(state.key, -6)
 
+    async def test_each_singer_gets_their_key_back(self):
+        state = State()
+        async def sing(video_id, singer=None):
+            state.current = None
+            song = await state.add(video_id, 'A', video_id, **({'singer': singer} if singer else {}))
+            song['status'] = 'ready'
+            state.promote()
+            return song
+        await sing('abcdefghijk', 'Diego')
+        self.assertEqual((state.singer, state.key), ('Diego', 0))
+        await state.control({'action': 'key', 'value': -3})
+        self.assertTrue(state.snapshot()['key_saved'])
+        await sing('bbbbbbbbbbb', 'Ana')
+        self.assertEqual(state.key, 0)  # another song starts in its own key
+        await state.control({'action': 'key', 'value': 2})
+        await sing('abcdefghijk', 'diego')  # names match as in the voice lab, ignoring case
+        self.assertEqual(state.key, -3)
+        await sing('abcdefghijk', 'Ana')
+        self.assertEqual(state.key, 0)  # Diego's key is his
+        await state.control({'action': 'singer', 'value': 'Diego'})  # Diego takes over mid-song
+        self.assertEqual(state.key, -3)
+        await state.control({'action': 'singer', 'value': 'Zoé'})
+        self.assertEqual(state.key, -3)  # with nothing saved, the key stays put
+        await sing('abcdefghijk')  # queued without a singer: whoever was singing stays on
+        self.assertEqual(state.singer, 'Zoé')
+        await state.control({'action': 'singer', 'value': 'Diego'})
+        await state.control({'action': 'key', 'value': 0})  # back to the original forgets it
+        self.assertEqual(state.keys, {'bbbbbbbbbbb': {'ana': 2}})
+        state.forget_singer('ANA')
+        self.assertEqual(state.keys, {})
+        for value in (5, 'x' * 31):
+            with self.assertRaises(ValueError):
+                await state.control({'action': 'singer', 'value': value})
+
+    async def test_saved_keys_survive_a_restart(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state, again = State(), State()
+            state.restore(Path(folder, 'queue.json'))
+            song = await state.add('abcdefghijk', 'A', 'B', singer='Diego')
+            song['status'] = 'ready'
+            state.promote()
+            await state.control({'action': 'key', 'value': 4})
+            await state.add('bbbbbbbbbbb', 'A', 'C', singer='Ana')
+            again.restore(Path(folder, 'queue.json'))
+            self.assertEqual((again.keys, again.singer), ({'abcdefghijk': {'diego': 4}}, 'Diego'))
+            self.assertEqual([i.get('singer') for i in again.upcoming], ['Diego', 'Ana'])
+            again.upcoming[0]['status'] = 'ready'
+            again.promote()
+            self.assertEqual(again.key, 4)  # the song that was on stage resumes in its key
+
     async def test_microphone_controls(self):
         state = State()
         self.assertEqual(state.snapshot()['mic'], 'off')

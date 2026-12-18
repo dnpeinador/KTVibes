@@ -190,6 +190,8 @@ async def delete_singer(name: str = Query(max_length=30)):
     singer = find_singer(name, singers)
     save_singers([s for s in singers if s is not singer])
     await asyncio.to_thread(shutil.rmtree, voice_folder(singer), True)
+    state.forget_singer(singer.name)
+    await state.broadcast()
     return describe_singers()
 
 @app.get("/api/singers/history")
@@ -284,6 +286,7 @@ class Song(BaseModel):
     id: str = Field(pattern=r"^[A-Za-z0-9_-]{11}$")
     artist: str = Field(min_length=1, max_length=200)
     title: str = Field(min_length=1, max_length=300)
+    singer: str = Field("", max_length=30)  # who will sing it, from the phone that queued it
 
     @field_validator("artist", "title")
     @classmethod
@@ -447,10 +450,13 @@ async def delete_song(video_id: str):
     await state.broadcast()
     return {"deleted": video_id}
 
+def singing(song: Song) -> dict:
+    return {"singer": " ".join(song.singer.split())} if song.singer.strip() else {}
+
 @app.post("/api/queue", status_code=201)
 async def enqueue(song: Song):
     try:
-        return await state.add(song.id, song.artist, song.title)
+        return await state.add(song.id, song.artist, song.title, **singing(song))
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
 
@@ -458,7 +464,7 @@ async def enqueue(song: Song):
 async def enqueue_next(song: Song):
     """Sing a song next, from Search or Recent: queued at the front, or moved there if it is already waiting."""
     try:
-        return await state.add_next(song.id, song.artist, song.title)
+        return await state.add_next(song.id, song.artist, song.title, **singing(song))
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
 
