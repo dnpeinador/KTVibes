@@ -10,13 +10,14 @@ from . import songbook
 from .lyrics import GUIDE_SLOTS, cantonese
 
 DISPLAY = {"video_mode": ("show", "blur", "hide"), "lyric_mode": ("two", "scroll", "off"), "theme": ("default", "classic"),
-           "mic": ("off", "natural", "room", "hall", "echo", "stage"), "mic_monitor": ("app", "direct")}
+           "mic": ("off", "natural", "room", "hall", "echo", "stage"), "mic_monitor": ("app", "direct"),
+           "mic_deess": ("on", "off")}
 def following(options, current):
     """The option after `current`, wrapping round: what a "cycle" control switches to."""
     return options[(options.index(current) + 1) % len(options)]
 
-MIC_RANGES = {"mic_level": (0, 1.5), "mic_effect": (0, 1), "mic_bass": (-12, 12), "mic_mid": (-12, 12), "mic_treble": (-12, 12)}
-MIC_SAVED = (*MIC_RANGES, "mic_monitor", "mic_input")  # kept across restarts; the microphone itself starts off
+MIC_RANGES = {"mic_level": (0, 1.5), "mic_effect": (0, 1), "mic_compress": (0, 1), "mic_bass": (-12, 12), "mic_mid": (-12, 12), "mic_treble": (-12, 12)}
+MIC_SAVED = (*MIC_RANGES, "mic_monitor", "mic_deess", "mic_input")  # kept across restarts; the microphone itself starts off
 
 GUIDES = ("off", *GUIDE_SLOTS)
 REACTIONS = ("👏", "🔥", "🎉", "❤️")  # cheers a remote can float up on the TV
@@ -59,6 +60,8 @@ class State:
         self.mic_effect = 0.5  # how much reverb and echo, 0-1
         self.mic_monitor = "direct"  # app | direct: direct plays only the effects, as a late copy of your own voice is hard to sing over
         self.mic_bass, self.mic_mid, self.mic_treble = 3.0, 0.0, -2.0  # voice equaliser, dB
+        self.mic_compress = 0.5  # 0 off; 0.5 compresses a voice singing at about -25 dBFS by 3 dB (see voice.controls)
+        self.mic_deess = "on"  # softens loud "s" sounds
         self.mic_input = ""  # PipeWire source name; empty for the system default
         self.mic_engine = "browser"  # browser (static/mic.js on the TV) | native (voice.py)
         self.mic_error = ""
@@ -93,7 +96,7 @@ class State:
         return {"current": brief(self.current), "upcoming": [brief(i) for i in self.upcoming], "playing": self.playing,
                 "offset": self.offset, "vocal": self.vocal, "music": self.music, "guide": self.guide, "guides": self.guides(), "lyric_scale": self.lyric_scale, "video_mode": self.video_mode, "lyric_mode": self.lyric_mode, "theme": self.theme, "room_ends": self.room_ends, "time_up": self.time_up(), "speed": self.speed, "key": self.key,
                 "mic": self.mic, "mic_level": self.mic_level, "mic_effect": self.mic_effect, "mic_monitor": self.mic_monitor,
-                "mic_bass": self.mic_bass, "mic_mid": self.mic_mid, "mic_treble": self.mic_treble, "mic_input": self.mic_input, "mic_engine": self.mic_engine, "mic_error": self.mic_error, "seek_id": self.seek_id, "position": self.position,
+                "mic_bass": self.mic_bass, "mic_mid": self.mic_mid, "mic_treble": self.mic_treble, "mic_compress": self.mic_compress, "mic_deess": self.mic_deess, "mic_input": self.mic_input, "mic_engine": self.mic_engine, "mic_error": self.mic_error, "seek_id": self.seek_id, "position": self.position,
                 "transition_until": self.transition_until, "server_time": time.time(),
                 "player_connected": self.player is not None, "player_audio": self.player is not None and self.audio,
                 "revision": self.revision, "build": self.build}

@@ -1,5 +1,8 @@
 """Live microphone effects through PipeWire (Linux): a few milliseconds, where a browser takes about 90.
-Elsewhere the TV page does it instead (static/mic.js). Nothing is recorded."""
+Elsewhere the TV page does it instead (static/mic.js). Nothing is recorded.
+
+The chain: high-pass, equaliser, compressor, de-esser, level, reverb and echo, limiter. The three dynamics
+processors are KTVibes' own (dynamics.c), and look nothing ahead, so they add no latency."""
 import asyncio
 from contextlib import suppress
 import json
@@ -8,6 +11,7 @@ from pathlib import Path
 import shutil
 import sys
 import tempfile
+from . import dynamics
 
 RATE = 48000
 QUANTUM = 128  # samples per audio cycle: 2.7 ms
@@ -45,16 +49,23 @@ def impulse(preset, path: Path):
     last = np.flatnonzero(np.abs(out).max(1) > 1e-6)[-1] + 1
     sf.write(path, out[:last], RATE, subtype="FLOAT")
 
-def controls(state) -> dict:
+def controls(state, plugin=True) -> dict:
     direct = state.mic_monitor == "direct"
+    squeeze = state.mic_compress
     return {"vol:Mult": state.mic_level, "bass:Gain": state.mic_bass, "mid:Gain": state.mic_mid, "treble:Gain": state.mic_treble,
-            **{f"{side}:Gain {n}": value for side in ("ml", "mr") for n, value in ((1, 0.0 if direct else 1.0), (2, state.mic_effect))}}
+            **{f"{side}:Gain {n}": value for side in ("ml", "mr") for n, value in ((1, 0.0 if direct else 1.0), (2, state.mic_effect))},
+            # Measured on a Scarlett 2i2 with a condenser: loud phrases at about -25 dBFS (RMS), so the default
+            # threshold of -30 takes 3-5 dB off them. Ratio 1 turns the compressor off without a gap in the sound.
+            **({"comp:Threshold": -12.0 - 36 * squeeze, "comp:Ratio": 3.0 if squeeze else 1.0, "comp:Makeup": 3.0 * squeeze,
+                "deess:Range": 6.0 if state.mic_deess == "on" else 0.0} if plugin else {})}
 
-def config(state, response: Path) -> str:
-    """A pipewire.conf (JSON is valid SPA-JSON) for one filter-chain."""
-    now = controls(state)
-    node = lambda name, label, control=None, **extra: {"type": "builtin", "name": name, "label": label, "control": {
+def config(state, response: Path, plugin: Path | None = None) -> str:
+    """A pipewire.conf (JSON is valid SPA-JSON) for one filter-chain; `plugin` is the built dynamics.c, if any.
+    Keep the indent: PipeWire 1.6 rejects the module list as "malformed" when it is all on one long line."""
+    now = controls(state, plugin is not None)
+    node = lambda name, label, control=None, kind="builtin", **extra: {"type": kind, "name": name, "label": label, "control": {
         **(control or {}), **{k.split(":")[1]: v for k, v in now.items() if k.split(":")[0] == name}}, **extra}
+    own = lambda name, label, control: node(name, label, control, "ladspa", plugin=str(plugin))
     link = lambda a, b: {"output": a, "input": b}
     nodes = [node("cut", "bq_highpass", {"Freq": 80.0, "Q": .7}), node("bass", "bq_lowshelf", {"Freq": 250.0, "Q": .7}),
              node("mid", "bq_peaking", {"Freq": 1200.0, "Q": .8}), node("treble", "bq_highshelf", {"Freq": 4000.0, "Q": .7}),
@@ -62,9 +73,20 @@ def config(state, response: Path) -> str:
              *(node(f"r{s}", "convolver", config={"filename": str(response), "channel": c}) for c, s in enumerate("lr")),
              *(node(f"m{s}", "mixer") for s in "lr")]
     chain = ["cut", "bass", "mid", "treble", "vol", "split"]
+    outputs = ["ml:Out", "mr:Out"]
+    if plugin:
+        # Compress before the level, so the voice volume doesn't change how hard it squeezes; limit last,
+        # after reverb and echo, a little under full scale.
+        nodes += [own("comp", "compressor", {"Knee": 6.0, "Attack": 5.0, "Release": 100.0}),
+                  own("deess", "deesser", {"Frequency": 6000.0, "Threshold": -8.0, "Attack": 2.0, "Release": 60.0}),
+                  own("limit", "limiter", {"Ceiling": -1.0, "Release": 50.0})]
+        chain[4:4] = ["comp", "deess"]
+        outputs = ["limit:Out L", "limit:Out R"]
     links = [link(f"{a}:Out", f"{b}:In") for a, b in zip(chain, chain[1:])]
     for s in "lr":
         links += [link("split:Out", f"r{s}:In"), link("split:Out", f"m{s}:In 1"), link(f"r{s}:Out", f"m{s}:In 2")]
+    if plugin:
+        links += [link("ml:Out", "limit:In L"), link("mr:Out", "limit:In R")]
     # Without a target, PipeWire uses the system's default device and follows it when it changes.
     target = lambda name: {"target.object": name} if name else {}
     stream = {"node.latency": f"{QUANTUM}/{RATE}"}
@@ -76,7 +98,7 @@ def config(state, response: Path) -> str:
             {"name": "libpipewire-module-client-node"}, {"name": "libpipewire-module-adapter"},
             {"name": "libpipewire-module-filter-chain", "args": {
                 "node.description": "KTVibes microphone",
-                "filter.graph": {"nodes": nodes, "links": links, "inputs": ["cut:In"], "outputs": ["ml:Out", "mr:Out"]},
+                "filter.graph": {"nodes": nodes, "links": links, "inputs": ["cut:In"], "outputs": outputs},
                 "capture.props": {"node.name": NODE, "audio.position": ["MONO"], **stream, **target(state.mic_input)},
                 "playback.props": {"node.name": f"{NODE}_out", "audio.position": ["FL", "FR"], **stream, **target(os.environ.get("KTVIBES_MIC_OUTPUT"))}}}]}, indent=1)
 
@@ -114,6 +136,7 @@ async def run(state):
         await child.wait()
         state.voice_wake.set()
     with tempfile.TemporaryDirectory(prefix="ktvibes-mic-") as folder:
+        plugin = False  # not built yet
         try:
             while True:
                 state.voice_wake.clear()
@@ -130,16 +153,20 @@ async def run(state):
                         response, conf = Path(folder, f"{state.mic}.wav"), Path(folder, "mic.conf")
                         if not response.exists():
                             await asyncio.to_thread(impulse, state.mic, response)
-                        sent = controls(state)
-                        conf.write_text(config(state, response), encoding="utf-8")
+                        if plugin is False:
+                            plugin = await asyncio.to_thread(dynamics.build, folder)
+                            if plugin is None:
+                                print("KTVibes: no C compiler, so the microphone goes without compressor, de-esser and limiter")
+                        sent = controls(state, plugin is not None)
+                        conf.write_text(config(state, response, plugin), encoding="utf-8")
                         # setpriv: if KTVibes is killed outright, the microphone closes with it.
                         guard = ["setpriv", "--pdeathsig", "TERM"] if shutil.which("setpriv") else []
                         process = await asyncio.create_subprocess_exec(*guard, "pipewire", "-c", str(conf))
                         watcher = asyncio.create_task(watch(process))
                         await asyncio.sleep(.3)  # until its node exists, level changes would be lost
                         continue
-                elif process and controls(state) != sent:
-                    sent = controls(state)
+                elif process and controls(state, plugin is not None) != sent:
+                    sent = controls(state, plugin is not None)
                     await adjust(sent)
                     await asyncio.sleep(.05)
                     continue

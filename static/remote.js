@@ -129,12 +129,13 @@ const MIC_TONE=['mic-bass','mic-mid','mic-treble'];
 function showControls(before){
  for(const id of ['skip','restart','earlier','later','lyric-version','lyric-ai','scrub','key-down','key-up'])$(id).disabled=!state.current;
  $('scrub').max=state.current?.duration||1;
- for(const [id,value] of [['vocal',state.vocal],['music',state.music],['speed',state.speed],['lyric-scale',state.lyric_scale],['mic-level',state.mic_level],['mic-effect',state.mic_effect]]){
+ for(const [id,value] of [['vocal',state.vocal],['music',state.music],['speed',state.speed],['lyric-scale',state.lyric_scale],['mic-level',state.mic_level],['mic-effect',state.mic_effect],['mic-compress',state.mic_compress??0]]){
   if(document.activeElement!==$(id)&&!gliding)$(id).value=value;$(`${id}-value`).textContent=`${Math.round(value*100)}%`;
  }
  for(const b of document.querySelectorAll('.presets [data-vocal]'))b.setAttribute('aria-pressed',Math.abs(b.dataset.vocal-state.vocal)<.005&&Math.abs(b.dataset.music-state.music)<.005);
  for(const b of document.querySelectorAll('.presets [data-mic]'))b.setAttribute('aria-pressed',b.dataset.mic===state.mic);
- $('mic-more').hidden=state.mic==='off';$('mic-error').hidden=!state.mic_error;$('mic-error').textContent=state.mic_error||'';
+ $('mic-more').hidden=state.mic==='off';$('mic-dynamics').hidden=state.mic_engine!=='native';  // only PipeWire has them
+ $('mic-error').hidden=!state.mic_error;$('mic-error').textContent=state.mic_error||'';
  for(const id of MIC_TONE){const value=state[id.replace('-','_')];if(document.activeElement!==$(id))$(id).value=value;$(`${id}-value`).textContent=`${value>0?'+':''}${value} dB`;}
  if(state.mic_engine==='native'&&state.mic!=='off'&&(before?.mic==='off'||!$('mic-input').options.length))loadMicrophones();
  if(document.activeElement!==$('mic-input'))$('mic-input').value=state.mic_input;
@@ -164,7 +165,7 @@ function rollKey(key,direction){
 $('key-down').onclick=()=>{haptic(8);send({action:'key',value:state.key-1});};
 $('key-up').onclick=()=>{haptic(8);send({action:'key',value:state.key+1});};
 $('key-reset').onclick=$('key-reset-link').onclick=()=>{send({action:'speed',value:1});send({action:'key',value:0});};
-for(const [id,action] of [['vocal','vocal'],['music','music'],['speed','speed'],['lyric-scale','lyric_scale'],['mic-level','mic_level'],['mic-effect','mic_effect'],['mic-bass','mic_bass'],['mic-mid','mic_mid'],['mic-treble','mic_treble']]){const sendValue=throttle(value=>send({action,value}));$(id).oninput=()=>sendValue(Number($(id).value));}
+for(const [id,action] of [['vocal','vocal'],['music','music'],['speed','speed'],['lyric-scale','lyric_scale'],['mic-level','mic_level'],['mic-effect','mic_effect'],['mic-compress','mic_compress'],['mic-bass','mic_bass'],['mic-mid','mic_mid'],['mic-treble','mic_treble']]){const sendValue=throttle(value=>send({action,value}));$(id).oninput=()=>sendValue(Number($(id).value));}
 for(const b of document.querySelectorAll('.presets [data-mic]'))b.onclick=()=>{haptic(6);send({action:'mic',value:b.dataset.mic});};
 $('mic-flat').onclick=()=>{haptic(6);for(const id of MIC_TONE)send({action:id.replace('-','_'),value:0});};
 $('mic-input').onchange=()=>{send({action:'mic_input',value:$('mic-input').value});$('mic-input').blur();};

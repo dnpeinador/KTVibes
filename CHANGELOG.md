@@ -8,6 +8,7 @@ Notable changes to KTVibes. To get the latest version, see [Updating](README.md#
 - Key changes sound much cleaner: Signalsmith Stretch replaces the granular shifter, which wavered in volume and doubled drum hits. Lyrics and video stay in step with the sound at every key. Compare them at /static/ab.html.
 
 ### Added
+- The microphone evens out loud and soft phrases, softens sharp "s" sounds and never clips: a compressor, de-esser and limiter of KTVibes' own run inside PipeWire with no added delay. "Even out volume" and "Soften s sounds" are in the remote's microphone settings (Linux with PipeWire and a C compiler).
 - Lyrics written by AI: a song LRCLIB has no lyrics for is transcribed from its vocals (NVIDIA GPU), using any published version of the song to correct words. "Fix with AI" does the same for a downloaded song whose lyrics are wrong, missing or out of sync.
 - A button on the remote and the TV starts the song over.
 - Microphone effects: plug a microphone into the TV computer and pick Natural, Room, Hall, Echo or Stage in the remote's Sound settings, with levels and a bass, mid and treble equaliser. On Linux with PipeWire the voice skips the browser, for a few milliseconds of delay. "Effect only" leaves out the dry voice, so you never hear yourself late.
